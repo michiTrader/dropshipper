@@ -86,6 +86,7 @@ const ICONS = {
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   dollar: '<path d="M12 3v18M16.5 7.5C15.5 6.4 14 6 12 6c-2.4 0-4 1.1-4 3s1.6 2.6 4 3 4 1.1 4 3-1.6 3-4 3c-2 0-3.6-.5-4.6-1.7"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -438,16 +439,17 @@ function renderSalesHistory(series) {
   const dateLabel = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('es-CO', {day: 'numeric', month: 'short', timeZone: 'America/Bogota'});
   const top = Math.max(...days.map(day => day.total), 1);
   host.innerHTML = `<div class="card-head"><div><h3>Ventas por día</h3><div class="desc">Pedidos aprobados de clientes reales, hora de Colombia</div></div>
-    <select aria-label="Período de las ventas" id="salesPeriod"><option value="7">Últimos 7 días</option><option value="30" ${salesPeriod === 30 ? 'selected' : ''}>Últimos 30 días</option></select></div>
+    <button type="button" class="btn period-trigger" id="salesPeriod" aria-label="Período de las ventas: últimos ${salesPeriod} días"><span>Últimos ${salesPeriod} días</span>${ic('chevron-down', 16)}</button></div>
     <div class="row gap sales-summary"><b>${cop(sum('total'))}</b><span>${sum('pedidos')} pedidos · ${sum('unidades')} unidades</span></div>
     <div class="sales-plot"><div class="sales-scale small muted">${sum('total') > 0 ? cop(top) : ''}<span>$0</span></div><canvas width="850" height="190" aria-hidden="true"></canvas></div>
     <div class="sales-dates small muted"><span>${esc(dateLabel(days[0].fecha))}</span><span>${esc(dateLabel(days.at(-1).fecha))}</span></div>
     ${sum('pedidos') === 0 ? '<div class="small muted">Sin ventas aprobadas en este período.</div>' : ''}
     <details><summary>Ver detalle diario</summary><table><thead><tr><th>Fecha</th><th>Pedidos</th><th>Unidades</th><th>Ventas</th></tr></thead><tbody>${[...days].reverse().map(day => `<tr><td>${esc(dateLabel(day.fecha))}</td><td>${day.pedidos}</td><td>${day.unidades}</td><td>${cop(day.total)}</td></tr>`).join('')}</tbody></table></details>`;
-  $('#salesPeriod', host).onchange = (e) => { salesPeriod = Number(e.target.value); renderSalesHistory(series); $('#salesPeriod', host).focus(); };
+  UI.picker($('#salesPeriod', host), () => [{ label: 'Últimos 7 días', value: '7', checked: salesPeriod === 7 }, { label: 'Últimos 30 días', value: '30', checked: salesPeriod === 30 }],
+    (v) => { salesPeriod = Number(v); renderSalesHistory(series); $('#salesPeriod').focus(); }, { title: 'Período de las ventas' });
   const canvas = $('canvas', host), ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const color = getComputedStyle(host).getPropertyValue('--brand').trim() || '#0a84ff';
+  const color = getComputedStyle(host).getPropertyValue('--accent').trim() || '#2547a8';
   const baseline = canvas.height - 10;
   const points = days.map((day, i) => [10 + i * (canvas.width - 20) / (days.length - 1), baseline - day.total / top * (baseline - 12)]);
   ctx.beginPath();

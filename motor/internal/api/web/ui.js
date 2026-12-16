@@ -124,7 +124,80 @@
     back.addEventListener('pointerdown', () => closePopover());
     openPop = { el, back, anchor, onKey };
     (btns.find((b) => b.getAttribute('aria-checked') === 'true') || btns[0])?.focus();
+    return el;
   }
 
-  window.UI = { popover, closePopover, hasDrafts, showUpdate, syncViewport };
+  // ---------- selector con toque y pulsación larga ----------
+  // Toque corto: abre el popover (teclado y ratón igual). Pulsación larga: abre y sigue el dedo;
+  // el valor bajo el dedo se muestra en una burbuja y se confirma al soltar.
+  // UI.picker(trigger, () => items, (value) => …, { title })
+  function picker(trigger, getItems, onPick, opts = {}) {
+    const HOLD = 360;
+    let timer = null, drag = null, suppress = false, startXY = null;
+    const hotOf = (x, y) => {
+      const el = document.elementFromPoint(x, y)?.closest?.('.pop button');
+      return el && openPop?.el.contains(el) ? el : null;
+    };
+    const setHot = (b) => {
+      if (!drag) return;
+      drag.hot?.classList.remove('hot');
+      drag.hot = b;
+      if (b) { b.classList.add('hot'); drag.bubble.textContent = b.textContent; drag.bubble.hidden = false; }
+      else drag.bubble.hidden = true;
+    };
+    const begin = (e) => {
+      const el = popover(trigger, getItems(), onPick, opts);
+      const bubble = document.createElement('div');
+      bubble.className = 'pop-value'; bubble.hidden = true;
+      bubble.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(bubble);
+      drag = { el, bubble, hot: null, id: e.pointerId };
+      try { trigger.setPointerCapture(e.pointerId); } catch (_) {}
+      if (navigator.vibrate) navigator.vibrate(8);
+    };
+    trigger.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || (e.pointerType === 'mouse' && false)) return;
+      startXY = [e.clientX, e.clientY];
+      clearTimeout(timer);
+      if (e.pointerType === 'mouse') return; // con ratón basta el clic
+      timer = setTimeout(() => begin(e), HOLD);
+    });
+    trigger.addEventListener('pointermove', (e) => {
+      if (!drag) {
+        if (timer && startXY && Math.hypot(e.clientX - startXY[0], e.clientY - startXY[1]) > 10) { clearTimeout(timer); timer = null; }
+        return;
+      }
+      const b = hotOf(e.clientX, e.clientY);
+      if (b !== drag.hot) setHot(b);
+      if (b) {
+        const r = b.getBoundingClientRect();
+        drag.bubble.style.top = Math.max(8, e.clientY - 84) + 'px';
+        drag.bubble.style.left = Math.min(Math.max(8, e.clientX - 60), window.innerWidth - 128) + 'px';
+      }
+      if (b) { drag.bubble.style.top = Math.max(8, e.clientY - 84) + 'px'; }
+    });
+    const end = (e, cancelled) => {
+      clearTimeout(timer); timer = null;
+      if (!drag) return;
+      const { hot, bubble } = drag;
+      drag = null; suppress = true;
+      setTimeout(() => { suppress = false; }, 350);
+      bubble.remove();
+      try { trigger.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (hot && !cancelled) { const v = hot.dataset.value; closePopover(false); onPick(v); trigger.focus(); }
+      else closePopover(false);
+    };
+    trigger.addEventListener('pointerup', (e) => end(e, false));
+    trigger.addEventListener('pointercancel', (e) => end(e, true));
+    trigger.addEventListener('contextmenu', (e) => e.preventDefault());
+    trigger.addEventListener('click', (e) => {
+      if (suppress) { e.preventDefault(); return; }
+      if (openPop && openPop.anchor === trigger) { closePopover(); return; }
+      popover(trigger, getItems(), onPick, opts);
+    });
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+
+  window.UI = { picker, popover, closePopover, hasDrafts, showUpdate, syncViewport };
 })();
