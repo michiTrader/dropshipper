@@ -59,16 +59,16 @@ async function showChat(phone) {
       <button class="btn small icon" id="chatBack" type="button" aria-label="Volver a las conversaciones" title="Volver">${ic('back')}</button>
       <div id="chatProductIdentity">${chatProductAvatar(c)}</div>
       <div class="who"><b>${esc(contactName(c))}</b><div class="chat-product-label" id="chatProductName">${esc(c.producto_contexto?.nombre || 'Producto por identificar')}</div><div class="small muted">${c.simulated ? 'Chat de prueba' : '+' + esc(c.phone)} · ${esc(STAGE[c.stage] || c.stage)}${c.archived ? ' · archivada' : ''}</div></div>
-      ${open ? `<span class="row gap">${statusTag(open.status)} <span class="small">#${open.id} ${cop(open.total)}</span></span>` : ''}
+      ${open ? `<span class="row gap chat-order">${statusTag(open.status)} <span class="small">#${open.id} ${cop(open.total)}</span></span>` : ''}
     </div>
     <div class="chat-actions" role="toolbar" aria-label="Acciones de la conversación">
+      <button class="btn small primary chat-laia" id="chatLaia" type="button" aria-label="Abrir a Laia">${ic('message', 14)} Laia</button>
       <button class="btn small" id="chatAudit" type="button">${ic('brain', 14)} Qué hizo la IA</button>
       <button class="btn small" id="chatArchive" type="button" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
       <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
       ${c.ai_paused
         ? `<button class="btn small ok" id="chatResume" type="button">${ic('bot', 14)} Devolver a la IA</button>`
         : `<button class="btn small" id="chatTake" type="button">${ic('hand', 14)} Tomar el chat</button>`}
-      <button class="btn small primary chat-laia" id="chatLaia" type="button" aria-label="Abrir a Laia">${ic('message', 14)} Laia</button>
     </div>
     ${c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
     <div class="chat-body" id="chatBody"></div>
