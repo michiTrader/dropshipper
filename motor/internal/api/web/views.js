@@ -56,16 +56,19 @@ async function showChat(phone) {
   const open = data.pedidos.find((o) => ['borrador', 'esperando_pago', 'por_aprobar'].includes(o.status)) || data.pedidos[0];
   pane.innerHTML = `
     <div class="chat-head">
-      <button class="btn small icon" id="chatBack" title="Volver">${ic('back')}</button>
+      <button class="btn small icon" id="chatBack" type="button" aria-label="Volver a las conversaciones" title="Volver">${ic('back')}</button>
       <div id="chatProductIdentity">${chatProductAvatar(c)}</div>
       <div class="who"><b>${esc(contactName(c))}</b><div class="chat-product-label" id="chatProductName">${esc(c.producto_contexto?.nombre || 'Producto por identificar')}</div><div class="small muted">${c.simulated ? 'Chat de prueba' : '+' + esc(c.phone)} · ${esc(STAGE[c.stage] || c.stage)}${c.archived ? ' · archivada' : ''}</div></div>
       ${open ? `<span class="row gap">${statusTag(open.status)} <span class="small">#${open.id} ${cop(open.total)}</span></span>` : ''}
-      <button class="btn small" id="chatAudit">${ic('brain', 14)} Qué hizo la IA</button>
-      <button class="btn small" id="chatArchive" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
+    </div>
+    <div class="chat-actions" role="toolbar" aria-label="Acciones de la conversación">
+      <button class="btn small" id="chatAudit" type="button">${ic('brain', 14)} Qué hizo la IA</button>
+      <button class="btn small" id="chatArchive" type="button" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
       <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
       ${c.ai_paused
-        ? `<button class="btn small ok" id="chatResume">${ic('bot', 14)} Devolver a la IA</button>`
-        : `<button class="btn small" id="chatTake">${ic('hand', 14)} Tomar el chat</button>`}
+        ? `<button class="btn small ok" id="chatResume" type="button">${ic('bot', 14)} Devolver a la IA</button>`
+        : `<button class="btn small" id="chatTake" type="button">${ic('hand', 14)} Tomar el chat</button>`}
+      <button class="btn small primary chat-laia" id="chatLaia" type="button" aria-label="Abrir a Laia">${ic('message', 14)} Laia</button>
     </div>
     ${c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
     <div class="chat-body" id="chatBody"></div>
@@ -76,7 +79,7 @@ async function showChat(phone) {
       <button class="btn small icon" type="button" id="chatAttach" aria-label="Adjuntar foto o video" title="Adjuntar foto o video">${ic('image', 17)}</button>
       <input id="chatFile" type="file" accept="image/jpeg,image/png,video/mp4" hidden>
       <textarea id="chatText" rows="1" placeholder="${c.ai_paused ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
-      <button class="btn primary" type="submit">Enviar</button>
+      <button class="btn primary btn-send" type="submit" aria-label="Enviar mensaje">${ic('send', 17)}<span>Enviar</span></button>
     </form>
     <div class="chat-drop-hint" aria-hidden="true">Suelta una foto o video para adjuntarlo</div>`;
   bindChatAttachments(pane, phone, contactName(c));
@@ -95,6 +98,7 @@ async function showChat(phone) {
   const t = $('#chatTake'); if (t) t.onclick = () => setPaused(true);
   ['#chatResume', '#chatResume2'].forEach((id) => { const b = $(id); if (b) b.onclick = () => setPaused(false); });
   $('#chatAudit').onclick = () => showAudit(phone);
+  $('#chatLaia').onclick = () => window.panelAssistant?.open();
   const reset = $('#chatReset');
   reset.onclick = () => {
     if (!confirm('¿Vaciar el contexto de este chat? Laia empezará desde cero con el siguiente mensaje. El historial y los pedidos se conservan.')) return;
