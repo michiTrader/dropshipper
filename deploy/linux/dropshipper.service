@@ -1,0 +1,27 @@
+[Unit]
+Description=Dropshipper Motor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dropshipper
+Group=dropshipper
+WorkingDirectory=/opt/dropshipper
+Environment=PORT=8080
+Environment=BIND_HOST=127.0.0.1
+Environment=DATA_DIR=/var/lib/dropshipper
+EnvironmentFile=-/etc/dropshipper/motor.env
+StateDirectory=dropshipper
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/dropshipper/motor -dir /opt/dropshipper servir
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

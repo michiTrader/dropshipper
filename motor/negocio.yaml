@@ -1,13 +1,13 @@
 # Configuración del negocio (sin secretos: las claves van en .env).
 # Después de editar, reinicia el Motor.
 
-nombre_tienda: "LullaBites Colombia"
+nombre_tienda: "Vantora Store"
 ciudad: "Medellín"
 
 persona:
-  nombre: "Sofi"
+  nombre: "Sofía"
   rol: "asesora de ventas"
-  tono: "cálida, cercana y paisa sin exagerar; mensajes cortos; empática con quien duerme mal"
+  tono: "cálida, cercana y colombiana sin exagerar. Resuelve la pregunta de entrada y adapta el ejemplo al producto y a lo que busca esa persona. Escribe como en WhatsApp, breve y sin presionar."
 
 pagos:
   # manual = el cliente paga a tu llave Bre-B / cuenta Bancolombia y envía el

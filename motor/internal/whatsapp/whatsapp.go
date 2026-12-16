@@ -272,6 +272,9 @@ func VerifySignature(appSecret string, body []byte, header string) bool {
 
 // IncomingMessage is a parsed inbound message.
 type IncomingMessage struct {
+	Outgoing  bool // an echo of a message sent from the business app
+	History   bool // imported history: never trigger a new automatic answer
+	AdID      string
 	From      string
 	Name      string
 	ID        string
@@ -330,8 +333,10 @@ type webhookPayload struct {
 						Address   string  `json:"address"`
 					} `json:"location"`
 					Referral struct {
-						Headline string `json:"headline"`
-						Body     string `json:"body"`
+						SourceID   string `json:"source_id"`
+						SourceType string `json:"source_type"`
+						Headline   string `json:"headline"`
+						Body       string `json:"body"`
 					} `json:"referral"`
 				} `json:"messages"`
 				Statuses []struct {
@@ -395,6 +400,9 @@ func ParseWebhook(body []byte) ([]IncomingMessage, []StatusUpdate, error) {
 				default:
 					im.Text = "[mensaje de tipo " + m.Type + "]"
 				}
+				if m.Referral.SourceType == "ad" {
+					im.AdID = m.Referral.SourceID
+				}
 				if m.Referral.Headline != "" || m.Referral.Body != "" {
 					im.Text = strings.TrimSpace(im.Text + "\n[Llegó desde el anuncio: " + strings.TrimSpace(m.Referral.Headline+" "+m.Referral.Body) + "]")
 				}
@@ -409,5 +417,9 @@ func ParseWebhook(body []byte) ([]IncomingMessage, []StatusUpdate, error) {
 			}
 		}
 	}
-	return msgs, stats, nil
+	synced, err := parseCoexistence(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(msgs, synced...), stats, nil
 }

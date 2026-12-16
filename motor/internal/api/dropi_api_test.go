@@ -27,7 +27,9 @@ func fakeDropi(t *testing.T, token string) *httptest.Server {
 				{"distribution_company":{"name":"COORDINADORA"},"shipping_amount":19000},
 				{"distribution_company":{"name":"ENVIA"},"shipping_amount":14000}]}`))
 		case "/products/v2/555":
-			_, _ = w.Write([]byte(`{"isSuccess":true,"objects":{"id":555,"name":"Gomitas","sale_price":27000,"stock":10}}`))
+			_, _ = w.Write([]byte(`{"isSuccess":true,"objects":{"id":555,"name":"Gomitas","sale_price":27000,"stock":10,"long_description":"<p>Ficha del proveedor.</p><p>Medidas: 30 &times; 20 cm.</p><script>contenido oculto</script>"}}`))
+		case "/products/v2/556":
+			_, _ = w.Write([]byte(`{"isSuccess":true,"objects":{"id":556,"name":"Pizarra","description":"<p>Medidas: 30 &times; 20 cm.</p>"}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -37,6 +39,28 @@ func fakeDropi(t *testing.T, token string) *httptest.Server {
 	dropi.BaseURLOverride = srv.URL
 	t.Cleanup(func() { dropi.BaseURLOverride = old })
 	return srv
+}
+
+func TestDropiSupplierDetailsSyncWithoutCost(t *testing.T) {
+	fakeDropi(t, "tok-dropi-123456")
+	e := newEnv(t, "")
+	connectDropi(t, e, "tok-dropi-123456")
+	product := e.cat.Default()
+	product.DropiProductID = "556"
+	if _, err := e.cat.Save(t.Context(), product); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.srv.SyncProduct(t.Context(), product.SKU)
+	if err != nil || !res.Details || res.CostWarn == "" {
+		t.Fatalf("sincronización: %+v, %v", res, err)
+	}
+	if err := e.cat.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := e.cat.Get(product.SKU)
+	if saved.DropiDetails != "Medidas: 30 × 20 cm." || saved.UnitCost != product.UnitCost {
+		t.Fatalf("ficha guardada: %q, costo %d", saved.DropiDetails, saved.UnitCost)
+	}
 }
 
 func connectDropi(t *testing.T, e *env, token string) {
@@ -106,6 +130,24 @@ func TestQuoteShippingComparesCarriers(t *testing.T) {
 	}
 	if r := e.do("POST", "/api/envios/cotizar", map[string]any{"departamento": "Antioquia"}); r.Code != 400 {
 		t.Fatalf("sin ciudad: %d", r.Code)
+	}
+}
+
+func TestCazadorConfirmsSelectedDropiCost(t *testing.T) {
+	fakeDropi(t, "tok-dropi-123456")
+	e := newEnv(t, "")
+	connectDropi(t, e, "tok-dropi-123456")
+	in := map[string]string{"dropkiller_id": "unavailable", "dropi_product_id": "555", "nombre": "Gomitas"}
+	r := e.do("POST", "/api/dropkiller/estadisticas", in)
+	result := r.json(t)
+	if r.Code != 200 || result["costo"] != float64(27000) || result["fuente_costo"] != "Dropi" ||
+		result["por_confirmar"] == true || result["ventas_7d"] != float64(-1) {
+		t.Fatalf("expected confirmed cost even when the Dropkiller detail is unavailable: %s", r.Body)
+	}
+	in["nombre"] = "Otra variante"
+	mismatch := e.do("POST", "/api/dropkiller/estadisticas", in).json(t)
+	if mismatch["costo"] == float64(27000) || mismatch["por_confirmar"] != true {
+		t.Fatalf("unexpected cost from a different listing: %+v", mismatch)
 	}
 }
 

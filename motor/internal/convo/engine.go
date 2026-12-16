@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -36,19 +37,21 @@ type Sender interface {
 
 // Responder is the AI agent (agent.Seller in production, a fake in tests).
 type Responder interface {
-	Respond(ctx context.Context, phone string) (agent.Reply, error)
+	RespondThrough(ctx context.Context, phone string, throughID int64) (agent.Reply, error)
 }
 
 // Inbound is one message from a customer.
 type Inbound struct {
-	Phone     string
-	Name      string
-	Kind      string // text, image, audio, video, document, sticker, location
-	Text      string
-	MediaPath string
-	WAID      string
-	Simulated bool
-	At        time.Time
+	AdSKU      string
+	Phone      string
+	Name       string
+	Kind       string // text, image, audio, video, document, sticker, location
+	Text       string
+	MediaPath  string
+	WAID       string
+	Simulated  bool
+	At         time.Time
+	ReviewOnly bool
 }
 
 // Engine wires storage, the agent, the sales service and the channels.
@@ -65,13 +68,13 @@ type Engine struct {
 	// Zero = use the settings; BubblePause < 0 disables the pause.
 	Debounce    time.Duration
 	BubblePause time.Duration
+	ReplyWindow func() time.Duration // zero or nil means no channel-specific deadline
 
-	mu      sync.Mutex
-	timers  map[string]*time.Timer
-	locks   map[string]*sync.Mutex
-	pending map[string]string // last inbound WhatsApp id per phone (for read receipts)
-	wg      sync.WaitGroup
-	closed  bool
+	mu     sync.Mutex
+	timers map[string]replyTimer
+	locks  map[string]*sync.Mutex
+	wg     sync.WaitGroup
+	closed bool
 }
 
 // NewEngine builds an engine with its own event broker.
@@ -81,7 +84,7 @@ func NewEngine(st *store.Store, ag Responder, sv *sales.Service, wa Sender, neg 
 	}
 	return &Engine{
 		Store: st, Agent: ag, Sales: sv, WA: wa, Negocio: neg, Events: NewBroker(), Log: lg,
-		timers: map[string]*time.Timer{}, locks: map[string]*sync.Mutex{}, pending: map[string]string{},
+		timers: map[string]replyTimer{}, locks: map[string]*sync.Mutex{},
 	}
 }
 
@@ -100,6 +103,53 @@ func (e *Engine) debounce() time.Duration {
 		return e.Debounce
 	}
 	return e.neg().Conversacion.AgruparDuration()
+}
+
+var moreMessages = regexp.MustCompile(`(?i)^(?:(?:ya|ahora|ahorita|enseguida) (?:te )?(?:mando|env[ií]o|paso|escribo)|(?:un|dame un) (?:momento|segundo|minuto)|(?:esp[eé]rame|espera)(?:\s|[.,!]|$))`)
+var orderDataFragment = regexp.MustCompile(`(?i)^(?:(?:mi (?:nombre|correo|direcci[oó]n|tel[eé]fono|celular) (?:es|queda))\b|(?:nombre|correo|direcci[oó]n|tel[eé]fono|celular)\s*:|[^\s@]+@[^\s@]+\.[^\s@]+[.!]?$)`)
+var dataRequest = regexp.MustCompile(`(?i)\b(?:nombre(?: completo)?|apellidos?|correo|direcci[oó]n|tel[eé]fono|celular|barrio|municipio|departamento)\b`)
+
+func (e *Engine) inboundDelay(ctx context.Context, contact store.Contact, text string) time.Duration {
+	base := e.debounce()
+	if e.Debounce != 0 {
+		return base
+	}
+	wait := time.Duration(e.neg().Conversacion.EsperaMensajesSeparadosSeg) * time.Second
+	if wait <= base {
+		return base
+	}
+	text = strings.TrimLeft(strings.TrimSpace(text), "¡¿")
+	if contact.Stage == "datos" || moreMessages.MatchString(text) || orderDataFragment.MatchString(text) {
+		return wait
+	}
+	// The customer may send just a name or street without a label, before
+	// the first draft has even been created. Look at what we last asked.
+	history, err := e.Store.RecentMessages(ctx, contact.Phone, 12)
+	if err == nil {
+		var fields int
+		seenOutbound := false
+		for i := len(history) - 1; i >= 0; i-- {
+			m := history[i]
+			if time.Since(m.CreatedAt) > 30*time.Minute {
+				break
+			}
+			if m.Direction != store.DirOut {
+				if seenOutbound {
+					break
+				}
+				continue
+			}
+			if m.Sender != store.SenderAI {
+				break
+			}
+			seenOutbound = true
+			fields += len(dataRequest.FindAllString(m.Body, -1))
+			if fields >= 2 {
+				return wait
+			}
+		}
+	}
+	return base
 }
 
 func (e *Engine) bubblePause() time.Duration {
@@ -135,14 +185,23 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 	if _, err := e.Store.EnsureContact(ctx, in.Phone, in.Name, in.Simulated); err != nil {
 		return err
 	}
-	late := e.isLate(ctx, in)
 	status := ""
-	if late {
+	if in.ReviewOnly {
 		status = store.MsgLate
+	} else if !in.At.IsZero() && !in.Simulated {
+		latest, err := e.Store.LatestAnswerAt(ctx, in.Phone)
+		if err != nil {
+			return err
+		}
+		// A fragment received after an answer, but written before the already
+		// answered turn, belongs to the old turn even if only seconds apart.
+		if latest.Sub(in.At) > LateAfter || (!latest.IsZero() && !in.At.After(latest) && time.Since(in.At) > LateAfter) {
+			status = store.MsgLate
+		}
 	}
 	msg, err := e.Store.AddMessage(ctx, store.Message{
 		Phone: in.Phone, Direction: store.DirIn, Sender: store.SenderCustomer,
-		Kind: in.Kind, Body: in.Text, MediaPath: in.MediaPath, WAID: in.WAID, CreatedAt: in.At, Status: status,
+		Kind: in.Kind, Body: in.Text, MediaPath: in.MediaPath, WAID: in.WAID, CreatedAt: in.At, Status: status, AdSKU: in.AdSKU,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		return nil // Meta retried the webhook: already handled.
@@ -151,7 +210,15 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 		return err
 	}
 	e.Events.Publish(Event{Type: "mensaje", Phone: in.Phone, ID: msg.ID})
-	if late {
+	if status == store.MsgLate {
+		if in.ReviewOnly {
+			added, _ := e.Store.AddOpenAlert(ctx, store.Alert{Phone: in.Phone, Kind: store.AlertRecovered,
+				Message: "WhatsApp Web recuperó mensajes de hace más de seis horas. Abre el chat para revisarlos y responder."})
+			if added {
+				e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
+			}
+			return nil
+		}
 		// WhatsApp delivered it long after it was written (the Motor was off
 		// or offline) and the chat has moved on: answering now would be an
 		// out-of-the-blue reply. The owner sees it and decides.
@@ -187,43 +254,124 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 		e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
 		return nil
 	}
-	if in.WAID != "" {
-		e.mu.Lock()
-		e.pending[in.Phone] = in.WAID
-		e.mu.Unlock()
-	}
-	e.schedule(in.Phone)
+	e.schedule(in.Phone, e.inboundDelay(ctx, contact, in.Text), true)
 	return nil
 }
 
-// LateAfter is how much older than the newest message of a chat an inbound
-// message must be to count as "late" (WhatsApp times have 1 s resolution and
-// the owner's own messages are stamped by this machine, so a small gap is normal).
+// RecordSynced stores messages already present on a linked business app or
+// received through historical sync. It never sends a WhatsApp message.
+func (e *Engine) RecordSynced(ctx context.Context, in Inbound, outgoing, historical bool) error {
+	if in.Phone == "" || in.WAID == "" {
+		return errors.New("mensaje sincronizado sin identificador")
+	}
+	c, err := e.Store.EnsureContact(ctx, in.Phone, in.Name, false)
+	if err != nil {
+		return err
+	}
+	direction, sender, status := store.DirIn, store.SenderCustomer, store.MsgLate
+	if outgoing {
+		direction, sender, status = store.DirOut, store.SenderOwner, "sent"
+		if historical || in.At.IsZero() || (c.LastInboundAt != nil && in.At.Before(*c.LastInboundAt)) {
+			status = "historial"
+		}
+	}
+	m, err := e.Store.AddMessage(ctx, store.Message{Phone: in.Phone, Direction: direction, Sender: sender, Kind: in.Kind, Body: in.Text, MediaPath: in.MediaPath, WAID: in.WAID, CreatedAt: in.At, Status: status, AdSKU: in.AdSKU})
+	if errors.Is(err, store.ErrDuplicate) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	e.Events.Publish(Event{Type: "mensaje", Phone: in.Phone, ID: m.ID})
+	return nil
+}
+
+// LateAfter is the tolerance for comparing a delayed message with an answer
+// already sent in the same chat.
 const LateAfter = 45 * time.Second
 
-// isLate reports a customer message that WhatsApp delivered after the chat
-// already moved on: its own timestamp is older than something already in the
-// conversation (an answer, or a newer customer message).
-func (e *Engine) isLate(ctx context.Context, in Inbound) bool {
-	if in.At.IsZero() || in.Simulated {
+// RunPendingReplies resumes unanswered WhatsApp conversations after a restart
+// and gives transient AI or delivery errors another chance.
+func (e *Engine) RunPendingReplies(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		e.resumePendingReplies(ctx)
+		e.runFollowups(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (e *Engine) resumePendingReplies(ctx context.Context) {
+	if !e.waReady() {
+		return
+	}
+	pending, err := e.Store.PendingWhatsAppReplies(ctx)
+	if err != nil {
+		e.Log.Printf("buscar chats pendientes: %v", err)
+		return
+	}
+	for _, p := range pending {
+		if !e.replyWindowClosed(p.CreatedAt) {
+			e.schedulePending(ctx, p)
+		}
+	}
+}
+
+func (e *Engine) schedulePending(ctx context.Context, p store.PendingReply) {
+	contact, err := e.Store.GetContact(ctx, p.Phone)
+	if err != nil {
+		return
+	}
+	message, err := e.Store.GetMessage(ctx, p.ID)
+	if err != nil {
+		return
+	}
+	delay := e.inboundDelay(ctx, contact, message.Body)
+	if e.Debounce == 0 {
+		delay = max(0, delay-time.Since(p.CreatedAt))
+	}
+	e.schedule(p.Phone, delay, false)
+}
+
+func (e *Engine) replyWindowClosed(at time.Time) bool {
+	if e.ReplyWindow == nil {
 		return false
 	}
-	latest, ok := e.Store.LatestMessageAt(ctx, in.Phone)
-	return ok && latest.Sub(in.At) > LateAfter
+	window := e.ReplyWindow()
+	return window > 0 && time.Since(at) >= window
+}
+
+type replyTimer struct {
+	timer *time.Timer
+	delay time.Duration
 }
 
 // schedule (re)starts the debounce timer of a phone.
-func (e *Engine) schedule(phone string) {
+func (e *Engine) schedule(phone string, delay time.Duration, reset bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
 		return
 	}
 	if t, ok := e.timers[phone]; ok {
-		t.Stop()
+		if !reset {
+			return
+		}
+		t.timer.Stop()
+		delay = max(delay, t.delay)
 	}
-	e.timers[phone] = time.AfterFunc(e.debounce(), func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		e.mu.Lock()
+		if e.timers[phone].timer != timer {
+			e.mu.Unlock()
+			return
+		}
 		delete(e.timers, phone)
 		if e.closed {
 			e.mu.Unlock()
@@ -234,8 +382,9 @@ func (e *Engine) schedule(phone string) {
 		defer e.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		e.Reply(ctx, phone)
+		e.reply(ctx, phone, true)
 	})
+	e.timers[phone] = replyTimer{timer: timer, delay: delay}
 }
 
 func (e *Engine) lockFor(phone string) *sync.Mutex {
@@ -252,6 +401,10 @@ func (e *Engine) lockFor(phone string) *sync.Mutex {
 // Reply runs the agent for a phone and delivers its answer. Exported so the
 // panel can force an answer ("Responder ahora") after resuming the AI.
 func (e *Engine) Reply(ctx context.Context, phone string) {
+	e.reply(ctx, phone, false)
+}
+
+func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	l := e.lockFor(phone)
 	l.Lock()
 	defer l.Unlock()
@@ -260,21 +413,30 @@ func (e *Engine) Reply(ctx context.Context, phone string) {
 	if err != nil || contact.AIPaused {
 		return
 	}
-	e.mu.Lock()
-	waID := e.pending[phone]
-	delete(e.pending, phone)
-	e.mu.Unlock()
-	if waID != "" && e.waReady() && !contact.Simulated {
-		if err := e.WA.MarkRead(ctx, waID, true); err != nil {
-			e.Log.Printf("marcar leído %s: %v", phone, err)
+	pending, err := e.Store.PendingReply(ctx, phone)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			e.Log.Printf("buscar respuesta pendiente %s: %v", phone, err)
 		}
+		return
+	}
+	if scheduled {
+		e.mu.Lock()
+		_, waiting := e.timers[phone]
+		e.mu.Unlock()
+		if waiting {
+			return
+		}
+	}
+	if !contact.Simulated && (!e.waReady() || e.replyWindowClosed(pending.CreatedAt)) {
+		return
 	}
 	e.Events.Publish(Event{Type: "escribiendo", Phone: phone})
 	// Whatever happens below (answer, error, panic), the panel must stop
 	// showing "escribiendo...".
 	defer e.Events.Publish(Event{Type: "listo", Phone: phone})
 
-	reply, err := e.Agent.Respond(ctx, phone)
+	reply, err := e.Agent.RespondThrough(ctx, phone, pending.ID)
 	if err != nil {
 		e.Log.Printf("agente %s: %v", phone, err)
 		e.Store.Audit(ctx, phone, "sistema", "error_ia", err.Error())
@@ -286,22 +448,58 @@ func (e *Engine) Reply(ctx context.Context, phone string) {
 		e.Events.Publish(Event{Type: "alerta", Phone: phone})
 		return
 	}
+	if current, err := e.Store.GetContact(ctx, phone); err != nil || (current.AIPaused && !reply.Escalated) {
+		return
+	}
+	// If another fragment arrived while composing a plain reply, let the
+	// pending timer group it into the next answer. Tool side effects and
+	// escalation confirmations must still be reported.
+	if len(reply.ToolCalls) == 0 && len(reply.After) == 0 && !reply.Escalated && reply.Media == nil {
+		if latest, err := e.Store.PendingReply(ctx, phone); errors.Is(err, store.ErrNotFound) {
+			return // a reply sent from the business app already covered the turn
+		} else if err == nil && latest.ID != pending.ID {
+			e.schedulePending(ctx, latest)
+			return
+		}
+	}
 	if reply.Usage.TotalTokens > 0 {
 		e.Store.Audit(ctx, phone, "ia", "tokens", fmt.Sprintf("entrada=%d salida=%d herramientas=%s",
 			reply.Usage.PromptTokens, reply.Usage.CompletionTokens, strings.Join(reply.ToolCalls, ",")))
+	}
+	sent := false
+	defer func() {
+		if sent && !contact.Simulated && pending.WAID != "" {
+			if err := e.WA.MarkRead(ctx, pending.WAID, false); err != nil {
+				e.Log.Printf("marcar leído %s: %v", phone, err)
+			}
+		}
+	}()
+	if reply.Media != nil && !reply.Escalated {
+		if e.deliverProductAttachment(ctx, contact, pending.ID, *reply.Media) {
+			sent = true
+		} else {
+			reply.Bubbles = []string{"El archivo no pudo salir en este momento. Si quieres, te cuento por aquí lo que necesites del producto."}
+		}
 	}
 	for i, b := range reply.Bubbles {
 		if i > 0 {
 			e.pause(ctx, b)
 		}
-		e.deliver(ctx, contact, store.SenderAI, b)
+		if err := e.deliverAutomatic(ctx, contact, store.SenderAI, b, pending.ID, reply.Escalated); err != nil {
+			return
+		}
+		sent = true
 	}
 	for _, b := range reply.After {
 		e.pause(ctx, b)
-		e.deliver(ctx, contact, store.SenderSystem, b)
+		if err := e.deliverAutomatic(ctx, contact, store.SenderSystem, b, pending.ID, reply.Escalated); err != nil {
+			return
+		}
+		sent = true
 	}
 	if reply.Escalated {
 		e.Events.Publish(Event{Type: "alerta", Phone: phone})
+		e.Events.Publish(Event{Type: "contacto", Phone: phone})
 	}
 }
 
@@ -325,8 +523,10 @@ func (e *Engine) pause(ctx context.Context, text string) {
 
 // deliver stores an outbound message and sends it over WhatsApp when the
 // contact is real.
-func (e *Engine) deliver(ctx context.Context, c store.Contact, sender, text string) error {
-	m, err := e.Store.AddMessage(ctx, store.Message{Phone: c.Phone, Direction: store.DirOut, Sender: sender, Body: text})
+func (e *Engine) deliver(ctx context.Context, c store.Contact, sender, text string, replyToID int64) error {
+	m, err := e.Store.AddMessage(ctx, store.Message{
+		Phone: c.Phone, Direction: store.DirOut, Sender: sender, Body: text, ReplyToID: replyToID, Status: "pendiente_envio",
+	})
 	if err != nil {
 		return err
 	}
@@ -366,18 +566,21 @@ func (e *Engine) OwnerSend(ctx context.Context, phone, text string) error {
 		}
 	}
 	e.Store.Audit(ctx, phone, "dueno", "mensaje_manual", text)
-	return e.deliver(ctx, c, store.SenderOwner, text)
+	return e.deliver(ctx, c, store.SenderOwner, text, 0)
 }
 
 // SetPaused pauses ("Yo tomo") or resumes the AI for a chat.
 func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error {
+	gate := e.lockFor("\x00" + phone)
+	gate.Lock()
+	defer gate.Unlock()
 	if err := e.Store.SetAIPaused(ctx, phone, paused); err != nil {
 		return err
 	}
 	if paused {
 		e.mu.Lock()
 		if t, ok := e.timers[phone]; ok {
-			t.Stop()
+			t.timer.Stop()
 			delete(e.timers, phone)
 		}
 		e.mu.Unlock()
@@ -385,6 +588,9 @@ func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error
 	} else {
 		_ = e.Store.ResolvePhoneAlerts(ctx, phone, store.AlertEscalation)
 		e.Store.Audit(ctx, phone, "dueno", "ia_reanudada", "")
+		if pending, err := e.Store.PendingReply(ctx, phone); err == nil {
+			e.schedulePending(ctx, pending)
+		}
 	}
 	e.Events.Publish(Event{Type: "contacto", Phone: phone})
 	return nil
@@ -397,7 +603,7 @@ func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
 	if err != nil {
 		return err
 	}
-	return e.deliver(ctx, c, store.SenderSystem, text)
+	return e.deliver(ctx, c, store.SenderSystem, text, 0)
 }
 
 // NotifyOwner implements sales.Notifier: alerts to the owner's own WhatsApp
@@ -411,7 +617,7 @@ func (e *Engine) NotifyOwner(ctx context.Context, text string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := e.WA.SendText(ctx, owner, "Dropshipper: "+text); err != nil {
+		if _, err := e.sendOwnerNotice(ctx, owner, text); err != nil {
 			// Usually the owner has not written to the business number in the
 			// last 24 h (WhatsApp only allows free text inside that window).
 			e.Log.Printf("aviso al dueño: %v", err)
@@ -419,12 +625,27 @@ func (e *Engine) NotifyOwner(ctx context.Context, text string) {
 	}()
 }
 
+func (e *Engine) TestOwnerNotice(ctx context.Context) (string, error) {
+	owner := strings.TrimSpace(e.neg().Notificar.WhatsAppDueno)
+	return e.sendOwnerNotice(ctx, owner, "Prueba de aviso de asistencia. Sofía usará este número para avisarte si necesita ayuda en un chat.")
+}
+
+func (e *Engine) sendOwnerNotice(ctx context.Context, owner, text string) (string, error) {
+	if owner == "" {
+		return "", errors.New("guarda primero tu número en Conexiones → Asistencia")
+	}
+	if !e.waReady() {
+		return "", errors.New("el canal de WhatsApp está desconectado")
+	}
+	return e.WA.SendText(ctx, owner, "Dropshipper: "+text)
+}
+
 // Close stops pending timers and waits for running answers.
 func (e *Engine) Close() {
 	e.mu.Lock()
 	e.closed = true
 	for _, t := range e.timers {
-		t.Stop()
+		t.timer.Stop()
 	}
 	e.mu.Unlock()
 	e.wg.Wait()

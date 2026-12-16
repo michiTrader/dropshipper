@@ -40,13 +40,15 @@ type ProviderView struct {
 	NoKey       bool     `json:"sin_clave"`
 	Ready       bool     `json:"lista"`
 	Active      bool     `json:"activo"`
+	Audio       bool     `json:"admite_audio"`
 }
 
 // IAView is the AI section of the settings view.
 type IAView struct {
-	Providers []ProviderView `json:"proveedores"`
-	ActiveID  string         `json:"activo"`
-	Presets   []Preset       `json:"presets"`
+	Providers       []ProviderView `json:"proveedores"`
+	ActiveID        string         `json:"activo"`
+	AudioProviderID string         `json:"proveedor_audio,omitempty"`
+	Presets         []Preset       `json:"presets"`
 }
 
 // WhatsAppView is the WhatsApp section (secrets masked).
@@ -150,12 +152,15 @@ func (s Settings) PublicWith(tunnelURL, webhookBase string) View {
 		v.DiasTipicos[t.ID] = [2]int{a, b}
 	}
 	v.IA.ActiveID = s.IA.ActiveID
+	if p, ok := s.IA.AudioProvider(); ok {
+		v.IA.AudioProviderID = p.ID
+	}
 	v.IA.Presets = Presets
 	v.IA.Providers = []ProviderView{}
 	for _, p := range s.IA.Providers {
 		v.IA.Providers = append(v.IA.Providers, ProviderView{
 			ID: p.ID, Name: p.Name, Preset: p.Preset, BaseURL: p.BaseURL, Key: NewSecret(p.APIKey),
-			Model: p.Model, Temperature: p.Temperature, NoKey: p.NoKey, Ready: p.Ready(), Active: p.ID == s.IA.ActiveID,
+			Model: p.Model, Temperature: p.Temperature, NoKey: p.NoKey, Ready: p.Ready(), Active: p.ID == s.IA.ActiveID, Audio: p.SupportsAudio(),
 		})
 	}
 	w := s.WhatsApp

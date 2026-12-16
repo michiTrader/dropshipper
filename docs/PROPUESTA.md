@@ -234,6 +234,15 @@ Una bandeja tipo tarjetas donde la IA deja sus ideas y tú respondes **Aceptar /
 Y al revés: **tú le pides** desde el chat con el Gerente IA, por ejemplo: *"Búscame 5 productos de
 hogar con menos de 10 anunciantes en Colombia"* o *"Hazme una landing para el producto X con ángulo de regalo navideño"*.
 
+### Criterios del Cazador para encontrar productos que empiezan a venderse
+
+1. **Explorar con filtros editables.** Usar 50–150 unidades reportadas en 7 días como punto de partida para descubrir productos. La transcripción también menciona 30–80 unidades en 30 días como una búsqueda para detectar señales más tempranas. Ejecutar cada búsqueda por separado. Explorar todas las categorías al empezar y acotar por nicho cuando haya una categoría de interés.
+2. **Revisar el historial diario.** Dar prioridad a los movimientos repartidos en varios días, al crecimiento y al stock disponible. Un pico aislado puede deberse a un ajuste o una reserva de inventario. Si falta el historial o el producto apenas empieza a moverse, dejarlo en seguimiento y revisar cómo evoluciona.
+3. **Comparar proveedores y validar en Colombia.** Buscar el nombre, sus variantes y el ID para comparar fichas. Contar proveedores distintos y deduplicar publicaciones del mismo proveedor en varias plataformas cuando se pueda confirmar su identidad. Si la señal viene de otro país, verificar disponibilidad, costo y stock en Dropi Colombia antes de proponer un test local.
+4. **Decidir si pasa a test.** Revisar anuncios del producto, cuántos anunciantes se encuentran y qué ángulos usan. Para ventas por WhatsApp contraentrega, estimar el CPA máximo con costo, flete y devoluciones. Proponer un test cuando la demanda, el abastecimiento y el margen lo justifiquen. Un volumen alto amerita revisar competencia antes de decidir.
+
+Fuente del método de búsqueda y seguimiento: transcripción del video de Laura compartida para el proyecto el 19 de noviembre de 2026.
+
 ---
 
 ## 9. La "bola de nieve" de conocimiento
@@ -284,7 +293,7 @@ Tres capas, gobernadas con la memoria de Arxi (con confianza y procedencia, y na
 | **Dropi** | API de integraciones (token generado en Dropi + `POST /integrations/login`) | ⚠️ Hay que **solicitar el acceso** al equipo de Dropi y confirmar los endpoints de crear orden, transportadoras, cotización y estados |
 | **DropKiller** | **Servidor MCP oficial** `https://app.dropkiller.com/api/mcp` (OAuth 2.1, 33 herramientas) | ✅ Existe. ⚠️ Requiere **plan Advanced** |
 | **Kalodata** | **API abierta** (POST + JSON, clave en la cabecera, base `https://www.kalodata.com/openapi/v1/tiktok/...`). Modulos: Categoria, Tienda, Creador, Producto, Video y Livestream; endpoints de *ranking* y de *detalle*; 15 mercados. **No hay MCP oficial.** | ⚠️ Segun fuentes de terceros (mayo 2026) la API solo se da con el plan **Enterprise (desde ~US$570/mes)** y el plan de 7 dias de prueba **no incluye API**. Confirmar precio y acceso en el Open Center de Kalodata antes de construir. Nota: Kalodata analiza **TikTok Shop**, no Colombia ni Dropi: sirve para detectar tendencias de producto, no para validar demanda local |
-| **Shopify** | Admin API (GraphQL) | ✅ Productos, páginas y landings |
+| **Shopify** | Carritos públicos y exportación HTML disponibles. Admin API (GraphQL) pendiente de vincular. | Landings y compra en Shopify |
 | **Meta Ads** | Marketing API | ✅ Crear campañas, conjuntos y anuncios (en pausa) y leer Insights. Requiere app de Meta + permisos `ads_management` |
 | **Pagos anticipados** | Wompi (Bancolombia) / Bold / Mercado Pago: links de pago + webhook | ✅ La confirmación automática del pago es clave |
 | **Envía** | Dentro de Dropi como transportadora (y Envia.com tiene API de cotización multi-transportadora) | ⚠️ Ver si basta con lo que expone Dropi |
@@ -292,6 +301,14 @@ Tres capas, gobernadas con la memoria de Arxi (con confianza y procedencia, y na
 | **Tasa COP/USD** | API pública de tasas (TRM) | ✅ |
 
 ---
+
+### Landings, Shopify y WhatsApp
+
+El borrador se genera desde **Búsqueda de productos → Guardados → Generar landing**. Se puede descargar como página completa o copiar el contenido HTML para el editor de Shopify. Las imágenes de la biblioteca se pueden usar en el HTML descargado. Para Shopify, comprueba que el tema conserve la imagen y, si hace falta, súbela a Archivos y reemplaza la fuente por la URL de la tienda.
+
+Cada cantidad puede abrir un carrito público específico de Shopify y enviar un mensaje de pedido por WhatsApp. Configura en Shopify la variante o el pack con el importe de la oferta y verifica el total, la disponibilidad y las condiciones de entrega en el carrito de esa tienda. [Formato de los enlaces de carrito](https://shopify.dev/docs/apps/build/checkout/create-cart-permalinks)
+
+La conexión con la Admin API requiere identificar la tienda e instalar una app de Shopify con acceso de catálogo. La primera prueba leerá una variante y verificará la correspondencia con el SKU del Motor. Después se podrá preparar la escritura de borradores y registrar el identificador remoto por producto para actualizar el mismo borrador al repetir la operación. La publicación tendrá una acción separada que muestra la vista previa y el destino. Los pedidos y clientes quedan fuera de este primer alcance de la conexión.
 
 ## 12. Stack técnico propuesto
 

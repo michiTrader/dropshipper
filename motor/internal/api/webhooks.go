@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -30,11 +31,15 @@ func (s *Server) waVerify(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "verificación fallida", http.StatusForbidden)
 }
 
-// waWebhook receives messages and delivery statuses from WhatsApp. It always
-// answers 200 quickly (Meta retries otherwise) and processes in background.
+// waWebhook acknowledges a notification only after it is safe on disk.
 func (s *Server) waWebhook(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 5<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "evento demasiado grande", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "cuerpo inválido", 400)
 		return
 	}
@@ -49,8 +54,28 @@ func (s *Server) waWebhook(w http.ResponseWriter, r *http.Request) {
 	msgs, statuses, err := whatsapp.ParseWebhook(body)
 	if err != nil {
 		s.Log.Printf("webhook WhatsApp ilegible: %v", err)
-		w.WriteHeader(200)
+		// Do not acknowledge a notification that could not be decoded: Meta
+		// may retry it instead of silently losing every message in the batch.
+		http.Error(w, "evento ilegible", http.StatusBadRequest)
 		return
+	}
+	if len(msgs) > 0 || len(statuses) > 0 {
+		if err := s.Store.SaveWhatsAppWebhook(r.Context(), body); err != nil {
+			s.Log.Printf("guardar webhook WhatsApp: %v", err)
+			http.Error(w, "no se pudo guardar el evento", http.StatusServiceUnavailable)
+			return
+		}
+		if len(msgs) > 0 {
+			var echoes, historical int
+			for _, m := range msgs {
+				if m.History {
+					historical++
+				} else if m.Outgoing {
+					echoes++
+				}
+			}
+			s.Log.Printf("WhatsApp: evento guardado (entrantes=%d, respuestas de la app=%d, historial=%d)", len(msgs)-echoes-historical, echoes, historical)
+		}
 	}
 	w.WriteHeader(200)
 
@@ -71,30 +96,88 @@ func (s *Server) waWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 		}(ids[0])
 	}
+}
 
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		for _, st := range statuses {
-			_ = s.Store.UpdateMessageStatus(ctx, st.ID, st.Status)
-			if st.Status == "failed" {
-				s.Log.Printf("WhatsApp no entregó %s: %s", st.ID, st.Error)
+// RunWhatsAppInbox processes saved notifications on startup and as they arrive.
+func (s *Server) RunWhatsAppInbox(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if err := s.drainWhatsAppInbox(ctx); err != nil && ctx.Err() == nil {
+			s.Log.Printf("procesar bandeja de WhatsApp: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) drainWhatsAppInbox(ctx context.Context) error {
+	for ctx.Err() == nil {
+		id, body, err := s.Store.NextWhatsAppWebhook(ctx)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.processWhatsAppWebhook(ctx, body); err != nil {
+			return err
+		}
+		if err := s.Store.FinishWhatsAppWebhook(ctx, id); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Server) processWhatsAppWebhook(ctx context.Context, body []byte) error {
+	msgs, statuses, err := whatsapp.ParseWebhook(body)
+	if err != nil {
+		return err
+	}
+	for _, st := range statuses {
+		if err := s.Store.UpdateMessageStatus(ctx, st.ID, st.Status); err != nil {
+			return err
+		}
+		if st.Status == "failed" {
+			s.Log.Printf("WhatsApp no entregó %s: %s", st.ID, st.Error)
+		}
+	}
+	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].Timestamp.Before(msgs[j].Timestamp) })
+	for _, m := range msgs {
+		if m.From == "" || m.ID == "" {
+			continue
+		}
+		in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp}
+		if s.Catalog != nil {
+			if product, ok := s.Catalog.ProductByAd(m.AdID); ok {
+				in.AdSKU = product.SKU
 			}
 		}
-		for _, m := range msgs {
-			in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp}
-			if wa := s.Hub.WhatsApp(); m.MediaID != "" && wa != nil && (m.Type == "image" || m.Type == "document" || m.Type == "audio") {
-				if name, err := wa.DownloadMedia(ctx, m.MediaID, s.MediaDir); err != nil {
-					s.Log.Printf("descargar media de %s: %v", m.From, err)
-				} else {
-					in.MediaPath = name
-				}
-			}
-			if err := s.Engine.HandleInbound(ctx, in); err != nil {
-				s.Log.Printf("mensaje de %s: %v", m.From, err)
+		if wa := s.Hub.WhatsApp(); m.MediaID != "" && wa != nil && (m.Type == "image" || m.Type == "document" || m.Type == "audio") {
+			mediaCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			name, err := wa.DownloadMedia(mediaCtx, m.MediaID, s.MediaDir)
+			cancel()
+			if err != nil {
+				s.Log.Printf("descargar media de %s: %v", m.From, err)
+			} else {
+				in.MediaPath = name
 			}
 		}
-	}()
+		if m.Outgoing || m.History {
+			if err := s.Engine.RecordSynced(ctx, in, m.Outgoing, m.History); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := s.Engine.HandleInbound(ctx, in); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // wompiWebhook receives Wompi transaction events. Only checksum-verified

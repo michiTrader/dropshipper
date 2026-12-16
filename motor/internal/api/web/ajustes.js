@@ -20,7 +20,8 @@ async function renderAjustes() {
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc">La IA conversa; tú decides cuándo se compromete dinero. Puedes darle permiso para aprobar sola los pedidos de bajo riesgo.</div></div></div>
         ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', 'Si está apagado, cada pedido espera tu aprobación (recomendado al empezar).', a.auto_aprobar_pedidos)}
         <div class="fgrid" style="margin-left:26px">
-          <label class="field"><span>Valor máximo para aprobar sola (COP)</span><input name="auto_max_valor" type="number" min="0" step="1000" value="${a.auto_max_valor || 0}"></label><div></div>
+          <label class="field"><span>Valor máximo para aprobar sola (COP)</span><input name="auto_max_valor" type="text" inputmode="numeric" data-cop-field value="${groupedInteger(a.auto_max_valor || 0)}"></label>
+          <label class="field"><span>Espera antes de aprobar (minutos)</span><input name="auto_espera_minutos" type="number" min="0" max="1440" required value="${a.auto_espera_minutos ?? 10}"><small>Tiempo para que el cliente pueda cancelar antes de que la IA apruebe el pedido. Con 0, la aprobación automática es inmediata.</small></label>
           ${sw('auto_solo_contraentrega', 'Solo contraentrega', 'No aprueba solas las que requieren anticipo.', a.auto_solo_contraentrega)}
           ${sw('auto_solo_riesgo_normal', 'Solo zonas de riesgo normal', 'Las zonas lejanas o difíciles siempre pasan por ti.', a.auto_solo_riesgo_normal)}
         </div></div>
@@ -43,7 +44,14 @@ async function renderAjustes() {
         <div class="fgrid c3">
           <label class="field"><span>Espera antes de responder (segundos)</span><input name="espera_agrupar_seg" type="number" min="0" max="600" value="${c.espera_agrupar_seg ?? 60}"><small>La IA espera este tiempo desde el último mensaje del cliente, por si escribe en varios mensajes seguidos. Por defecto 60 (1 minuto); 0 responde de inmediato.</small></label>
           <label class="field"><span>Pausa entre mensajes (ms)</span><input name="pausa_entre_mensajes_ms" type="number" min="0" step="100" value="${c.pausa_entre_mensajes_ms ?? 1200}"></label>
+          <label class="field"><span>Espera para mensajes separados (segundos)</span><input name="espera_mensajes_separados_seg" type="number" min="0" max="600" required value="${c.espera_mensajes_separados_seg ?? 120}"><small>Sofía espera este tiempo desde el último mensaje si el cliente está enviando datos del pedido o dice que va a seguir escribiendo. Con 0 se usa la espera normal.</small></label>
           <label class="field"><span>Mensajes que la IA recuerda</span><input name="historial_maximo" type="number" min="4" max="200" value="${c.historial_maximo ?? 40}"></label>
+        </div></div>
+
+      <div class="card" style="margin-top:16px"><div class="card-head"><div><h3>Seguimiento automático</h3></div></div>
+        <div class="fgrid">
+          <label class="switch"><input name="seguimiento_activo" type="checkbox" ${c.seguimiento_activo ? 'checked' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>Envía un solo recordatorio por turno sin respuesta, en chats automáticos y dentro de las 24 horas.</span></div></label>
+          <label class="field"><span>Esperar (minutos)</span><input name="seguimiento_minutos" type="number" min="1" max="1439" required value="${c.seguimiento_minutos || 120}"><small>120 minutos equivalen a 2 horas.</small></label>
         </div></div>
 
       <div class="form-actions" style="position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:8px"><span class="spacer"></span><button class="btn primary" type="submit">Guardar ajustes</button></div>
@@ -56,17 +64,24 @@ async function renderAjustes() {
       <button class="btn" id="logout">Cerrar sesión en este dispositivo</button></div>`;
 
   $('#themeOpts').onclick = (e) => { const b = e.target.closest('[data-theme]'); if (!b) return; Theme.set(b.dataset.theme); $$('#themeOpts .themeopt').forEach((x) => x.classList.toggle('sel', x === b)); };
-  $('#logout').onclick = () => { localStorage.removeItem('ds_token'); S.token = ''; location.reload(); };
+  $('#logout').onclick = async () => {
+    try {
+      await del('/api/acceso/sesion');
+      localStorage.removeItem('ds_token'); S.token = '';
+      if (es) es.close();
+      showLogin('pedir');
+    } catch (err) { toast(err.message, true); }
+  };
   $('#ajForm').onsubmit = async (e) => {
     e.preventDefault();
     const g = formData(e.target); const ck = (k) => e.target[k].checked; const num = (k) => Number(g[k]) || 0;
     const body = {
       nombre_tienda: g.nombre_tienda.trim(), ciudad: g.ciudad.trim(),
       persona: { nombre: g.persona_nombre.trim(), rol: g.persona_rol.trim(), tono: g.persona_tono.trim() },
-      autonomia: { auto_aprobar_pedidos: ck('auto_aprobar_pedidos'), auto_max_valor: num('auto_max_valor'), auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
+      autonomia: { auto_aprobar_pedidos: ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
-      conversacion: { espera_agrupar_seg: num('espera_agrupar_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo') },
+      conversacion: { espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
     };
     await busy(e.submitter, async () => {
       try { await put('/api/ajustes/negocio', body); toast('Ajustes guardados.'); refreshBadges(); } catch (err) { toast(err.message, true); }

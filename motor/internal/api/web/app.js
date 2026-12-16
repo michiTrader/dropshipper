@@ -34,7 +34,20 @@ const S = {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const cop = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
+const groupedInteger = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+document.addEventListener('input', (event) => {
+  const input = event.target;
+  if (!input.matches('[data-cop-field]')) return;
+  const end = input.selectionStart ?? input.value.length;
+  const digitsAfter = input.value.slice(end).replace(/\D/g, '').length;
+  input.value = groupedInteger(input.value.replace(/\D/g, '').replace(/^0+(?=\d)/, ''));
+  let cursor = input.value.length;
+  for (let remaining = digitsAfter; cursor > 0 && remaining > 0;) {
+    if (input.value[--cursor] !== '.') remaining--;
+  }
+  input.setSelectionRange(cursor, cursor);
+}, true);
+const cop = (n) => '$' + groupedInteger(Math.round(Number(n) || 0));
 const usd = (n) => 'US$' + (Number(n) || 0).toFixed(2);
 const pct = (f) => Math.round((Number(f) || 0) * 1000) / 10 + '%';
 
@@ -78,6 +91,8 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   send: '<path d="m21 3-9.5 18-2.5-8-8-2.5z"/><path d="M21 3 9 13"/>',
+  mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3.5 3.5 0 0 0 3 5.5A3 3 0 0 0 12 19V5a3 3 0 0 0-3-1z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3.5 3.5 0 0 1-3 5.5A3 3 0 0 1 12 19"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -119,13 +134,14 @@ function toast(msg, bad = false) {
 class ApiError extends Error {}
 
 async function api(path, opts = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+  const multipart = opts.body instanceof FormData;
+  const headers = multipart ? {} : { 'Content-Type': 'application/json' };
   if (S.token) headers.Authorization = 'Bearer ' + S.token;
   let res;
   try {
     res = await fetch(path, {
       ...opts, headers: { ...headers, ...(opts.headers || {}) },
-      body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
+      body: opts.body && !multipart && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
     });
   } catch (_) {
     throw new ApiError('No se pudo contactar con el Motor. Verifica que siga encendido.');
@@ -179,6 +195,7 @@ async function busy(btn, fn) {
 // ---------- acceso ----------
 function showLogin(mode, msg) {
   $('#app').classList.add('hidden');
+  window.panelAssistant?.refresh();
   $('#login').classList.remove('hidden');
   const help = $('#loginHelp');
   const row = $('#loginTokenRow');
@@ -187,7 +204,7 @@ function showLogin(mode, msg) {
     help.innerHTML = 'Por seguridad, mientras no exista un token de acceso el panel solo se abre desde el mismo computador donde corre el Motor. Abre el panel desde ese computador (dirección http://localhost), entra a Conexiones → Seguridad y acceso, crea el token y úsalo aquí.';
   } else {
     row.classList.remove('hidden');
-    help.textContent = mode === 'invalido' ? 'El token no es correcto. Inténtalo de nuevo.' : 'Escribe el token de administrador.';
+    help.textContent = 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
   }
   $('#loginError').textContent = mode === 'invalido' ? (msg || '') : '';
   hydrateIcons($('#login'));
@@ -195,7 +212,6 @@ function showLogin(mode, msg) {
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   S.token = $('#tokenInput').value.trim();
-  localStorage.setItem('ds_token', S.token);
   $('#loginError').textContent = '';
   try { await boot(); } catch (err) { $('#loginError').textContent = err.message; }
 });
@@ -219,22 +235,50 @@ function route() {
   return { view: VIEWS[view] ? view : 'inicio', arg: rest.join('/') };
 }
 
+const mobileNavToggle = $('#mobileNavToggle');
+function setMobileNav(open) {
+  $('#nav').classList.toggle('expanded', open);
+  mobileNavToggle.setAttribute('aria-expanded', String(open));
+  mobileNavToggle.textContent = open ? 'Cerrar' : 'Más';
+}
+mobileNavToggle.onclick = () => setMobileNav(mobileNavToggle.getAttribute('aria-expanded') !== 'true');
+$('#nav').addEventListener('click', (event) => {
+  if (event.target.closest('a')) setMobileNav(false);
+});
+$('#nav').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && mobileNavToggle.getAttribute('aria-expanded') === 'true') {
+    setMobileNav(false);
+    mobileNavToggle.focus();
+  }
+});
+
 function go() {
   const { view, arg } = route();
   S.view = view;
+  window.panelAssistant?.refresh();
   S.arg = arg;
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
-  $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === view));
+  $$('#nav a').forEach((a) => {
+    const active = a.dataset.view === view;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  mobileNavToggle.classList.toggle('active', !['inicio', 'productos', 'pedidos', 'chats'].includes(view));
   Promise.resolve(VIEWS[view](arg)).catch((err) => toast(err.message, true));
 }
 window.addEventListener('hashchange', go);
 
 // ---------- eventos en vivo ----------
 let es = null;
+// The live stream is an optimization, not the only way to catch up.
+setInterval(() => {
+  if (S.view === 'chats' && S.chatPhone && !document.hidden) window.loadChatMessages().catch(() => {});
+}, 5000);
 function connectEvents() {
   if (es) es.close();
   es = new EventSource('/api/eventos' + (S.token ? '?token=' + encodeURIComponent(S.token) : ''));
-  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; };
+  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; refreshShipment(); if (S.view === 'chats') { loadContacts().catch(() => {}); window.loadChatMessages().catch(() => {}); } };
   es.onerror = () => { $('#liveDot').classList.remove('on'); $('#liveText').textContent = 'Sin conexión en vivo'; };
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (_) { /* ignorar */ } };
 }
@@ -256,11 +300,40 @@ function scheduleRefresh() {
 function onEvent(ev) {
   if (ev.type === 'escribiendo') S.typing[ev.phone] = true;
   if (ev.type === 'listo') delete S.typing[ev.phone];
-  if (ev.phone && ev.phone === S.chatPhone && S.view === 'chats') window.loadChatMessages();
+  if (ev.phone && ev.phone === S.chatPhone && S.view === 'chats') {
+    if (ev.type === 'contacto' || ev.type === 'contexto_reiniciado') window.showChat(ev.phone).catch(err => toast(err.message, true));
+    else window.loadChatMessages().catch(() => {});
+  }
   if (ev.phone && ev.phone === S.simPhone && S.view === 'simulador') window.loadSimMessages();
   if (ev.type === 'alerta' && ev.text) toast(ev.text);
+  if (ev.type === 'pedido' || ev.type === 'alerta') refreshShipment();
   if (ev.type === 'whatsapp') { refreshBadges(); return; }
   if (ev.type !== 'escribiendo') scheduleRefresh();
+}
+
+let shipmentRequest = 0;
+async function refreshShipment() {
+  const request = ++shipmentRequest;
+  const corner = $('#shipmentCorner');
+  const label = $('#shipmentCornerStatus');
+  try {
+    const order = await api('/api/pedidos/ultimo-envio');
+    if (request !== shipmentRequest) return;
+    let [status, state] = STATUS[order.status] || ['Sin pedidos confirmados', 'muted'];
+    if (order.status === 'aprobado') {
+      [status, state] = order.requiere_revision
+        ? ['Revisar envío a Dropi', 'bad']
+        : ['Aprobado · pendiente en Dropi', 'warn'];
+    }
+    if (order.status === 'en_dropi' && order.dropi_order_id) [status, state] = ['Creado en Dropi', 'ok'];
+    corner.dataset.state = state === 'brand' ? 'warn' : state;
+    corner.href = ['esperando_pago', 'por_aprobar', 'aprobado', 'en_dropi'].includes(order.status)
+      ? '#aprobaciones' : '#pedidos';
+    const text = order.id ? `#${order.id} · ${status}` : status;
+    if (label.textContent !== text) label.textContent = text;
+  } catch (_) {
+    if (request === shipmentRequest) label.textContent = 'Estado no disponible';
+  }
 }
 
 async function refreshBadges() {
@@ -333,6 +406,7 @@ async function renderInicio() {
     $('[data-resolve]', el).onclick = async () => { await post(`/api/alertas/${el.dataset.alert}/resolver`); renderInicio(); refreshBadges(); };
     $('[data-open]', el).onclick = () => {
       const kind = el.dataset.kind;
+      if (kind === 'stock_repuesto') { window.showSavedCandidates(); return; }
       if (kind === 'aprobacion' || kind === 'comprobante') location.hash = 'aprobaciones';
       else if (el.dataset.phone) openChat(el.dataset.phone);
     };
@@ -341,20 +415,83 @@ async function renderInicio() {
   $('#recentChats').innerHTML = contacts.slice(0, 8).map(contactItem).join('') || '<div class="empty">Aún no hay conversaciones. Prueba el Simulador.</div>';
   $$('#recentChats .item').forEach((el) => { el.onclick = () => openChat(el.dataset.phone); });
   refreshBadges();
+  try { renderSalesHistory(await api('/api/stats/ventas')); }
+  catch (err) { $('#salesHistory').textContent = err.message; }
 }
 
-const alertIcon = (k) => ({ escalamiento: 'hand', aprobacion: 'package', comprobante: 'image', error: 'alert', info: 'info' }[k] || 'bell');
-const alertLabel = (k) => ({ escalamiento: 'El cliente pide atención humana', aprobacion: 'Pedido por aprobar', comprobante: 'Comprobante de pago', error: 'Error', info: 'Aviso' }[k] || k);
+let salesPeriod = 7;
+function renderSalesHistory(series) {
+  const host = $('#salesHistory');
+  const days = series.slice(-salesPeriod);
+  const sum = (key) => days.reduce((total, day) => total + day[key], 0);
+  const dateLabel = (date) => new Date(date + 'T12:00:00Z').toLocaleDateString('es-CO', {day: 'numeric', month: 'short', timeZone: 'America/Bogota'});
+  const top = Math.max(...days.map(day => day.total), 1);
+  host.innerHTML = `<div class="card-head"><div><h3>Ventas por día</h3><div class="desc">Pedidos aprobados de clientes reales, hora de Colombia</div></div>
+    <select aria-label="Período de las ventas" id="salesPeriod"><option value="7">Últimos 7 días</option><option value="30" ${salesPeriod === 30 ? 'selected' : ''}>Últimos 30 días</option></select></div>
+    <div class="row gap sales-summary"><b>${cop(sum('total'))}</b><span>${sum('pedidos')} pedidos · ${sum('unidades')} unidades</span></div>
+    <div class="sales-plot"><div class="sales-scale small muted">${sum('total') > 0 ? cop(top) : ''}<span>$0</span></div><canvas width="850" height="190" aria-hidden="true"></canvas></div>
+    <div class="sales-dates small muted"><span>${esc(dateLabel(days[0].fecha))}</span><span>${esc(dateLabel(days.at(-1).fecha))}</span></div>
+    ${sum('pedidos') === 0 ? '<div class="small muted">Sin ventas aprobadas en este período.</div>' : ''}
+    <details><summary>Ver detalle diario</summary><table><thead><tr><th>Fecha</th><th>Pedidos</th><th>Unidades</th><th>Ventas</th></tr></thead><tbody>${[...days].reverse().map(day => `<tr><td>${esc(dateLabel(day.fecha))}</td><td>${day.pedidos}</td><td>${day.unidades}</td><td>${cop(day.total)}</td></tr>`).join('')}</tbody></table></details>`;
+  $('#salesPeriod', host).onchange = (e) => { salesPeriod = Number(e.target.value); renderSalesHistory(series); $('#salesPeriod', host).focus(); };
+  const canvas = $('canvas', host), ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const color = getComputedStyle(host).getPropertyValue('--brand').trim() || '#0a84ff';
+  const baseline = canvas.height - 10;
+  const points = days.map((day, i) => [10 + i * (canvas.width - 20) / (days.length - 1), baseline - day.total / top * (baseline - 12)]);
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.lineTo(points.at(-1)[0], baseline);
+  ctx.lineTo(points[0][0], baseline);
+  ctx.closePath();
+  ctx.globalAlpha = .12;
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+const alertIcon = (k) => ({ escalamiento: 'hand', aprobacion: 'package', cancelacion: 'alert', comprobante: 'image', error: 'alert', info: 'info' }[k] || 'bell');
+const alertLabel = (k) => ({ escalamiento: 'El cliente pide atención humana', aprobacion: 'Pedido por aprobar', cancelacion: 'Solicitud de cancelación', comprobante: 'Comprobante de pago', stock_repuesto: 'Stock repuesto', error: 'Error', info: 'Aviso' }[k] || k);
+
+function chatProductAvatar(c) {
+  const p = c.producto_contexto;
+  const name = p?.nombre || contactName(c);
+  const initials = (name || '?').trim().split(/\s+/).slice(0, 2).map(w => [...w][0]?.toUpperCase() || '').join('') || '?';
+  const color = p ? [...p.sku].reduce((v, ch) => (v + ch.codePointAt(0)) % 5, 0) : 5;
+  const image = p?.imagen && p.imagen.startsWith('/api/avatar-producto/') ? p.imagen + (S.token ? '?token=' + encodeURIComponent(S.token) : '') : '';
+  return `<span class="chat-avatar chat-avatar-${color}" title="${esc(p ? name : 'Producto aún sin identificar')}" aria-label="${esc(p ? 'Producto: ' + name : 'Producto aún sin identificar')}"><span aria-hidden="true">${esc(initials)}</span>${image ? `<img class="chat-avatar-image" src="${esc(image)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : ''}</span>`;
+}
+// Keep a useful product-initial fallback while the catalog photo loads or if
+// the supplier has no usable image. Capture also handles cached images.
+document.addEventListener('load', e => { if (e.target?.classList?.contains('chat-avatar-image')) e.target.classList.add('loaded'); }, true);
+document.addEventListener('error', e => { if (e.target?.classList?.contains('chat-avatar-image')) e.target.classList.remove('loaded'); }, true);
+
+function updateChatProductHeader(c) {
+  if (S.chatPhone !== c.phone) return;
+  const avatar = $('#chatProductIdentity'), label = $('#chatProductName');
+  if (!avatar || !label) return;
+  const p = c.producto_contexto;
+  const key = JSON.stringify(p || null);
+  if (avatar.dataset.product === key) return;
+  avatar.dataset.product = key;
+  avatar.innerHTML = chatProductAvatar(c);
+  label.textContent = p?.nombre || 'Producto por identificar';
+}
 
 function contactItem(c) {
   const flags = [c.ai_paused ? '<span class="tag warn">IA en pausa</span>' : '', c.simulated ? '<span class="tag">prueba</span>' : '',
     c.archived ? '<span class="tag">archivada</span>' : '',
     c.stage && c.stage !== 'nuevo' ? `<span class="tag info">${esc(STAGE[c.stage] || c.stage)}</span>` : ''].join(' ');
-  return `<div class="item ${c.phone === S.chatPhone ? 'active' : ''}" data-phone="${esc(c.phone)}" style="cursor:pointer">
+  return `<div class="item chat-contact-item ${c.phone === S.chatPhone ? 'active' : ''}" data-phone="${esc(c.phone)}" style="cursor:pointer">
+    ${chatProductAvatar(c)}<div class="chat-contact-copy">
     <div class="row"><b>${esc(contactName(c))}</b><span class="spacer"></span><span class="small muted">${fmtTime(c.last_message_at)}</span></div>
+    ${c.producto_contexto ? `<div class="chat-product-label" title="${esc(c.producto_contexto.nombre)}">${esc(c.producto_contexto.nombre)}</div>` : ''}
     <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.last_preview || '')}</div>
     <div class="row gap small" style="margin-top:4px">${flags}${c.unread ? `<span class="badge" style="margin-left:auto">${c.unread}</span>` : ''}</div>
-  </div>`;
+  </div></div>`;
 }
 
 // ---------- tarjetas de pedido ----------
@@ -565,13 +702,32 @@ async function copyForDropi(o) {
 
 // ---------- modal ----------
 function openModal(html, wide) {
+  stopModalMedia();
+  window.panelAssistant?.clearProduct();
   $('#modalBox').className = 'card modal-box' + (wide ? ' wide' : '');
   $('#modalBox').innerHTML = html;
   $('#modal').classList.remove('hidden');
   $$('[data-close]', $('#modalBox')).forEach((b) => { b.onclick = closeModal; });
   hydrateIcons($('#modalBox'));
 }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function stopModalMedia() {
+  const box = $('#modalBox');
+  $$('video,audio', box).forEach(media => {
+    media.pause();
+    media.removeAttribute('src');
+    media.querySelectorAll('source').forEach(source => source.remove());
+    media.load();
+  });
+  $$('[data-preview-src]', box).forEach(el => {
+    URL.revokeObjectURL(el.dataset.previewSrc);
+    delete el.dataset.previewSrc;
+  });
+}
+function closeModal() {
+  stopModalMedia();
+  $('#modal').classList.add('hidden');
+  window.panelAssistant?.clearProduct();
+}
 $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
@@ -580,7 +736,8 @@ async function openEditOrder(o) {
   try { offers = (await api('/api/productos/' + encodeURIComponent(o.product_sku))).producto.ofertas || []; } catch (_) { /* producto borrado */ }
   openModal(`<h3>Editar pedido #${o.id}</h3>
     <form id="editForm">
-      <label class="field"><span>Oferta</span><select name="oferta_id">${offers.map((x) => `<option value="${esc(x.id)}" ${x.id === o.offer_id ? 'selected' : ''}>${esc(x.etiqueta)} · ${cop(x.precio)}</option>`).join('')}</select></label>
+      <label class="field"><span>Oferta</span><select name="oferta_id"><option value="">Mantener ${esc(o.offer_label || 'la oferta actual')}</option>${offers.filter(x => !x.desde).map((x) => `<option value="${esc(x.id)}">${esc(x.etiqueta)} · ${cop(x.precio)}</option>`).join('')}</select></label>
+      <label class="field"><span>Cambiar cantidad con la tarifa del catálogo</span><input name="cantidad" type="number" min="1" step="1" placeholder="${o.units > 0 ? o.units : ''}"></label>
       <div class="fgrid">
       ${fld('nombre_completo', 'Nombre', o.customer_name)}${fld('email', 'Correo', o.email)}${fld('celular', 'Celular', o.customer_phone)}
       ${fld('departamento', 'Departamento', o.department)}${fld('ciudad', 'Ciudad', o.city)}${fld('barrio', 'Barrio', o.neighborhood)}
@@ -595,7 +752,9 @@ async function openEditOrder(o) {
     </form>`);
   $('#editForm').onsubmit = async (e) => {
     e.preventDefault();
-    try { await post(`/api/pedidos/${o.id}/editar`, formData(e.target)); closeModal(); toast('Pedido actualizado.'); scheduleRefresh(); }
+    const data = formData(e.target);
+    data.cantidad = data.cantidad ? Number(data.cantidad) : 0;
+    try { await post(`/api/pedidos/${o.id}/editar`, data); closeModal(); toast('Pedido actualizado.'); scheduleRefresh(); }
     catch (err) { toast(err.message, true); }
   };
 }
@@ -643,9 +802,51 @@ function openOrderDetail(o) {
   openModal(`<div class="row gap"><h3 style="margin:0">Pedido #${o.id}</h3>${statusTag(o.status)}</div>
     <div class="row gap wrap" style="margin-top:6px">${payTag(o.payment_policy)} ${riskTag(o.risk)}</div>
     ${orderKV(o)}${moneyBox(o)}
+    ${o.status === 'borrador' ? '<form id="orderFloorForm" class="row gap wrap"><label class="field"><span>Mínimo por unidad (COP)</span><input name="precio" type="number" inputmode="numeric" min="0" max="1000000000" required disabled></label><button class="btn" type="submit" disabled>Guardar mínimo</button></form>' : ''}
     ${o.tracking_number ? `<p>${ic('truck')} ${esc(o.carrier)} · guía <b>${esc(o.tracking_number)}</b>${o.dropi_order_id ? ' · Dropi ' + esc(o.dropi_order_id) : ''}</p>` : ''}
     ${shipped ? `<h4>Actualizar estado</h4><div class="actions">${statusBtns}</div>` : ''}
-    <div class="form-actions"><button class="btn" data-copy>${ic('copy', 14)} Copiar datos</button><button class="btn" data-chatm>${ic('message', 14)} Ver chat</button><button class="btn danger" data-delorder>Borrar pedido</button><button class="btn" data-close>Cerrar</button></div>`);
+    <div class="form-actions"><button class="btn" data-laia-order>Analizar con Laia</button><button class="btn hidden" data-linked-landing>Ver landing</button><button class="btn" data-copy>${ic('copy', 14)} Copiar datos</button><button class="btn" data-chatm>${ic('message', 14)} Ver chat</button><button class="btn danger" data-delorder>Borrar pedido</button><button class="btn" data-close>Cerrar</button></div>`);
+  const detail = $('[data-laia-order]', $('#modalBox'));
+  const floorForm = $('#orderFloorForm');
+  if (floorForm) {
+    const url = `/api/pedidos/${o.id}/volumen`;
+    api(url).then(({minimo_unitario}) => {
+      floorForm.elements.precio.value = minimo_unitario;
+      floorForm.elements.precio.disabled = false;
+      $('button', floorForm).disabled = false;
+    }).catch(e => toast(e.message, true));
+    floorForm.onsubmit = e => {
+      e.preventDefault();
+      const button = $('button', floorForm);
+      busy(button, async () => {
+        try { await put(url, {minimo_unitario: Number(floorForm.elements.precio.value)}); toast('Mínimo guardado.'); }
+        catch (err) { toast(err.message, true); }
+      });
+    };
+  }
+  const linkedLanding = $('[data-linked-landing]', $('#modalBox'));
+  const context = api('/api/pedidos/' + o.id + '/contexto-laia');
+  context.then((data) => {
+    if (!detail.isConnected || !data.landing_candidato) return;
+    linkedLanding.classList.remove('hidden');
+    linkedLanding.onclick = () => busy(linkedLanding, async () => {
+      try {
+        const candidates = await api('/api/candidatos');
+        const candidate = candidates.find((c) => c.id === data.landing_candidato);
+        if (!candidate) throw new Error('La landing ya no está disponible.');
+        await openResearchLanding(candidate, linkedLanding);
+      } catch (err) { toast(err.message, true); }
+    });
+  }).catch(() => {});
+  detail.onclick = () => busy(detail, async () => {
+    try {
+      const data = await context;
+      if (!detail.isConnected || route().view !== 'pedidos') return;
+      closeModal();
+      window.panelAssistant?.order(data);
+      window.panelAssistant?.open('Analiza este pedido y dime qué paso sigue.');
+    } catch (err) { toast(err.message, true); }
+  });
   $$('[data-st]', $('#modalBox')).forEach((b) => {
     b.onclick = async () => {
       try { await post(`/api/pedidos/${o.id}/estado`, { estado: b.dataset.st }); closeModal(); toast('Estado actualizado.'); renderPedidos(); } catch (err) { toast(err.message, true); }
@@ -663,16 +864,27 @@ function openOrderDetail(o) {
 }
 
 // ---------- conversaciones (lista; el detalle está en views.js) ----------
-async function loadContacts() {
-  S.contacts = await api('/api/contactos' + (S.chatArchived ? '?archivados=1' : ''));
-  if (!S.chatArchived) S.inbox = S.contacts;
-  const q = ($('#chatSearch').value || '').toLowerCase();
-  const list = S.contacts.filter((c) => !q || contactName(c).toLowerCase().includes(q) || c.phone.includes(q));
+let contactRequest = 0;
+async function loadContacts(append = false) {
+  const request = ++contactRequest;
+  const q = ($('#chatSearch').value || '').trim();
+  const params = new URLSearchParams({archivados: S.chatArchived ? '1' : '0', q, limite: '50', desde: String(append ? S.contacts.length : 0)});
+  const page = await api(`/api/contactos?${params}`);
+  if (request !== contactRequest) return;
+  const seen = new Map((append ? S.contacts : []).map(c => [c.phone, c]));
+  page.forEach(c => seen.set(c.phone, c));
+  S.contacts = [...seen.values()];
+  const selected = S.contacts.find(c => c.phone === S.chatPhone);
+  if (selected) updateChatProductHeader(selected);
+  const list = S.contacts;
+  $('#chatListMore').classList.toggle('hidden', page.length < 50);
   $('#contactList').innerHTML = list.map(contactItem).join('') || `<div class="empty">${S.chatArchived ? 'No hay conversaciones archivadas' : 'Sin conversaciones'}</div>`;
   $$('#contactList .item').forEach((el) => { el.onclick = () => openChat(el.dataset.phone); });
   syncArchiveToggle();
   refreshBadges();
 }
+
+$('#chatListMore').onclick = () => loadContacts(true).catch(e => toast(e.message, true));
 
 // syncArchiveToggle keeps the list button describing what it will do next.
 function syncArchiveToggle() {
@@ -712,6 +924,9 @@ function openChat(phone) {
 
 // ---------- arranque ----------
 async function boot() {
+  await post('/api/acceso/sesion');
+  S.token = '';
+  localStorage.removeItem('ds_token');
   S.status = await api('/api/estado');
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');

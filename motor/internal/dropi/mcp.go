@@ -30,6 +30,8 @@ type MCPConfig struct {
 	Tokens   Tokens
 	OnTokens func(Tokens)
 	HTTP     *http.Client
+	Provider string
+	Resource string
 	// Logf (optional) receives one line per tool call, for debugging.
 	Logf func(format string, args ...any)
 }
@@ -80,6 +82,7 @@ type MCPClient struct {
 	mu      sync.Mutex
 	session string
 	inited  bool
+	version string
 	nextID  int
 	tools   []Tool
 	toolsAt time.Time
@@ -95,6 +98,9 @@ func NewMCP(cfg MCPConfig) *MCPClient {
 	}
 	if cfg.URL == "" {
 		cfg.URL = MCPEndpoint
+	}
+	if cfg.Provider == "" {
+		cfg.Provider = "Dropi"
 	}
 	return &MCPClient{cfg: cfg, tok: cfg.Tokens}
 }
@@ -117,7 +123,7 @@ var errUnauthorized = errors.New("no autorizado")
 
 // refresh renews the access token (caller holds c.mu).
 func (c *MCPClient) refresh(ctx context.Context) error {
-	t, err := RefreshTokens(ctx, c.cfg.HTTP, c.cfg.TokenURL, c.cfg.ClientID, c.Tokens().Refresh)
+	t, err := refreshMCPTokens(ctx, c.cfg.HTTP, c.cfg.TokenURL, c.cfg.ClientID, c.Tokens().Refresh, c.cfg.Provider, c.cfg.Resource)
 	if err != nil {
 		return err
 	}
@@ -145,7 +151,7 @@ func (c *MCPClient) post(ctx context.Context, msg map[string]any, wantID int) (j
 		req.Header.Set("Mcp-Session-Id", c.session)
 	}
 	if c.inited {
-		req.Header.Set("MCP-Protocol-Version", mcpProtocol)
+		req.Header.Set("MCP-Protocol-Version", c.version)
 	}
 	resp, err := c.cfg.HTTP.Do(req)
 	if err != nil {
@@ -298,7 +304,7 @@ func (c *MCPClient) initialize(ctx context.Context) error {
 	for attempt := 0; ; attempt++ {
 		c.nextID++
 		id := c.nextID
-		_, err := c.post(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": "initialize", "params": params}, id)
+		raw, err := c.post(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": "initialize", "params": params}, id)
 		if errors.Is(err, errUnauthorized) && attempt == 0 {
 			if rerr := c.refresh(ctx); rerr != nil {
 				return rerr
@@ -311,6 +317,11 @@ func (c *MCPClient) initialize(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		var result struct {
+			Version string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(raw, &result)
+		c.version = firstText(result.Version, mcpProtocol)
 		break
 	}
 	c.inited = true

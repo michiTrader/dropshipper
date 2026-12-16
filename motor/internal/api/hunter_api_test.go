@@ -27,18 +27,18 @@ func TestHunterCandidateLifecycle(t *testing.T) {
 	}
 
 	// Update with real data: now it is good.
-	r = e.do("PUT", "/api/candidatos/"+id, map[string]any{"nombre": "Masajeador de cuello", "costo": 25000, "precio_venta": 89900, "flete": 16000, "stock": 90, "ventas_7d": 35})
+	r = e.do("PUT", "/api/candidatos/"+id, map[string]any{"nombre": "Masajeador de cuello", "costo": 25000, "precio_venta": 119900, "flete": 16000, "stock": 125, "ventas_7d": 55, "anunciantes": 3, "anuncios_activos": 0})
 	if r.Code != 200 || r.json(t)["veredicto"].(map[string]any)["nivel"] != "bueno" {
 		t.Fatalf("actualizar: %d %s", r.Code, r.Body)
 	}
 
 	// The owner's rules change the verdict: a stricter minimum of ad budget.
-	if r = e.do("PUT", "/api/ajustes/negocio", map[string]any{"cazador": map[string]any{"min_ventas_7d": 50, "cpa_minimo": 15000}}); r.Code != 200 {
+	if r = e.do("PUT", "/api/ajustes/negocio", map[string]any{"cazador": map[string]any{"min_ventas_7d": 60, "cpa_minimo": 15000}}); r.Code != 200 {
 		t.Fatalf("reglas: %d %s", r.Code, r.Body)
 	}
 	r = e.do("GET", "/api/candidatos", nil)
-	if !strings.Contains(r.Body, `"nivel":"dudoso"`) {
-		t.Fatalf("con 50 ventas mínimas debía quedar dudoso: %s", r.Body)
+	if !strings.Contains(r.Body, `"nivel":"dudoso"`) || !strings.Contains(r.Body, `"emergente":true`) || !strings.Contains(r.Body, `"anuncios_activos":0`) {
+		t.Fatalf("con 60 ventas mínimas debía quedar dudoso: %s", r.Body)
 	}
 
 	// Turn it into a product sheet: created OFF, once only.
@@ -51,7 +51,7 @@ func TestHunterCandidateLifecycle(t *testing.T) {
 		t.Fatalf("sku: %q", sku)
 	}
 	p, ok := e.srv.Catalog.Get(sku)
-	if !ok || p.Active || p.UnitCost != 25000 || p.Offers[0].Price != 89900 {
+	if !ok || p.Active || p.UnitCost != 25000 || p.Offers[0].Price != 119900 {
 		t.Fatalf("la ficha debe quedar apagada y con los números: %+v", p)
 	}
 	if r = e.do("POST", "/api/candidatos/"+id+"/crear-producto", nil); r.Code != 400 || !strings.Contains(r.Body, "ya se creó") {
@@ -59,6 +59,17 @@ func TestHunterCandidateLifecycle(t *testing.T) {
 	}
 
 	// Delete; deleting a missing one is a clean 404.
+	if r = e.do("DELETE", "/api/productos/"+sku, nil); r.Code != 200 {
+		t.Fatalf("borrar ficha: %d %s", r.Code, r.Body)
+	}
+	r = e.do("GET", "/api/candidatos", nil)
+	if r.Code != 200 || !strings.Contains(r.Body, `"estado":"nuevo"`) || !strings.Contains(r.Body, `"producto_sku":""`) || !strings.Contains(r.Body, `"precio_venta":119900`) {
+		t.Fatalf("el producto guardado debe recuperar la opción y conservar sus datos: %s", r.Body)
+	}
+	if r = e.do("POST", "/api/candidatos/"+id+"/crear-producto", nil); r.Code != 200 || r.json(t)["sku"] != sku {
+		t.Fatalf("recrear ficha: %d %s", r.Code, r.Body)
+	}
+
 	if r = e.do("DELETE", "/api/candidatos/"+id, nil); r.Code != 200 {
 		t.Fatalf("borrar: %d %s", r.Code, r.Body)
 	}

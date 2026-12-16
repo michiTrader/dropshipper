@@ -13,6 +13,7 @@ import (
 // written) must not be answered once the conversation moved on.
 func TestLateMessageIsStoredButNeverAnswered(t *testing.T) {
 	r := newRig(t, manualNegocio())
+	r.eng.WA = &testWhatsApp{}
 	ctx := context.Background()
 	phone := "573001112233"
 	now := time.Now()
@@ -76,6 +77,7 @@ func TestLateMessageIsStoredButNeverAnswered(t *testing.T) {
 // A normal fresh message right after another one is not "late".
 func TestFreshMessagesAreNotLate(t *testing.T) {
 	r := newRig(t, manualNegocio())
+	r.eng.WA = &testWhatsApp{}
 	ctx := context.Background()
 	phone := "573004445566"
 	now := time.Now()
@@ -90,6 +92,34 @@ func TestFreshMessagesAreNotLate(t *testing.T) {
 		if m.Status == store.MsgLate {
 			t.Fatalf("un mensaje normal se marcó como tardío: %+v", m)
 		}
+	}
+}
+
+func TestOldFragmentFromSameMinuteDoesNotStartNewAnswer(t *testing.T) {
+	r := newRig(t, manualNegocio())
+	r.eng.Debounce = time.Hour
+	ctx := t.Context()
+	const phone = "56911111111"
+	at := time.Now().Add(-20 * time.Minute)
+	if err := r.eng.HandleInbound(ctx, Inbound{Phone: phone, WAID: "fragment-3", Text: "Cuanto bale", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := r.st.PendingReply(ctx, phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.AddMessage(ctx, store.Message{Phone: phone, Direction: store.DirOut, Sender: store.SenderAI, Body: "¿Qué producto?", ReplyToID: first.ID, Status: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.HandleInbound(ctx, Inbound{Phone: phone, WAID: "fragment-1", Text: "Me interesa el helicóptero", At: at.Add(-21 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := r.st.Messages(ctx, phone, 0, 0)
+	if err != nil || len(ms) != 3 || ms[2].Status != store.MsgLate {
+		t.Fatalf("fragmento recuperado: %+v; %v", ms, err)
+	}
+	if _, err := r.st.PendingReply(ctx, phone); err != store.ErrNotFound {
+		t.Fatalf("se reactivó una conversación antigua: %v", err)
 	}
 }
 

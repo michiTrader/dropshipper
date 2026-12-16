@@ -442,7 +442,8 @@ func (s *Server) pullDropiCosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "costo_anterior": out.PrevCost, "costo": out.Cost, "flete_anterior": out.PrevFreight,
-		"flete": out.Freight, "flete_ciudades": out.FreightCities, "flete_aviso": out.FreightWarn, "nombre_dropi": out.Name, "stock": out.Stock})
+		"flete": out.Freight, "flete_ciudades": out.FreightCities, "flete_aviso": out.FreightWarn, "nombre_dropi": out.Name, "stock": out.Stock,
+		"ficha_actualizada": out.Details, "costo_aviso": out.CostWarn})
 }
 
 // SyncResult is what a Dropi sync changed in a product.
@@ -455,6 +456,8 @@ type SyncResult struct {
 	FreightWarn   string `json:"flete_aviso,omitempty"`
 	Name          string `json:"nombre_dropi"`
 	Stock         int64  `json:"stock"`
+	Details       bool   `json:"ficha_actualizada"`
+	CostWarn      string `json:"costo_aviso,omitempty"`
 }
 
 // SyncProduct copies the REAL supplier cost and a typical freight (average of
@@ -476,15 +479,20 @@ func (s *Server) SyncProduct(ctx context.Context, sku string) (SyncResult, error
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*hub.TestTimeout)
 	defer cancel()
-	dp, err := client.Product(cctx, p.DropiProductID)
+	dp, err := s.Hub.DropiProductWithDetails(cctx, p.DropiProductID)
 	if err != nil {
 		return res, errors.New(dropiAdvice(err))
 	}
-	if dp.Cost <= 0 {
+	details := catalog.CleanSupplierDetails(dp.Details)
+	if dp.Cost <= 0 && details == "" {
 		return res, errors.New("Dropi no devolvió un costo para ese producto")
 	}
-	res = SyncResult{Cost: dp.Cost, PrevCost: p.UnitCost, PrevFreight: p.Freight, Freight: p.Freight, Name: dp.Name, Stock: dp.Stock}
-	p.UnitCost, p.CostConfirmed = dp.Cost, true
+	res = SyncResult{Cost: p.UnitCost, PrevCost: p.UnitCost, PrevFreight: p.Freight, Freight: p.Freight, Name: dp.Name, Stock: dp.Stock, Details: details != ""}
+	if dp.Cost > 0 {
+		res.Cost = dp.Cost
+	} else {
+		res.CostWarn = "Dropi no devolvió un costo. Se conserva el costo guardado."
+	}
 
 	if s.Shipping != nil && len(p.Offers) > 0 {
 		offer := p.Offers[0]
@@ -495,15 +503,29 @@ func (s *Server) SyncProduct(ctx context.Context, sku string) (SyncResult, error
 		}
 		f, n, why := s.Shipping.ReferenceFreight(cctx, p.DropiProductID, offer.Price/int64(max1(offer.Units)))
 		if n > 0 {
-			p.Freight, p.FreightConfirmed = f, true
 			res.Freight, res.FreightCities = f, n
 		} else {
-			p.FreightConfirmed = false
 			res.FreightWarn = why
 			if res.FreightWarn == "" {
 				res.FreightWarn = "Dropi no cotizó el flete (revisa que no estés en el entorno de pruebas y que la ciudad de origen esté configurada)."
 			}
 		}
+	}
+	current, ok := s.Catalog.Get(sku)
+	if !ok || strings.TrimSpace(current.DropiProductID) != strings.TrimSpace(p.DropiProductID) {
+		return res, errors.New("cambió el producto vinculado con Dropi durante la actualización")
+	}
+	p = current
+	if details != "" {
+		p.DropiDetails = details
+	}
+	if dp.Cost > 0 {
+		p.UnitCost, p.CostConfirmed = dp.Cost, true
+	}
+	if res.FreightCities > 0 {
+		p.Freight, p.FreightConfirmed = res.Freight, true
+	} else if res.FreightWarn != "" {
+		p.FreightConfirmed = false
 	}
 	p.DropiSyncedAt = time.Now().UTC().Format(time.RFC3339)
 	if _, err := s.Catalog.Save(ctx, p); err != nil {
@@ -519,7 +541,7 @@ func (s *Server) PullCosts(ctx context.Context, sku string) (map[string]any, err
 		return nil, err
 	}
 	return map[string]any{"ok": true, "costo_anterior": r.PrevCost, "costo": r.Cost, "flete_anterior": r.PrevFreight, "flete": r.Freight,
-		"flete_ciudades": r.FreightCities, "flete_aviso": r.FreightWarn, "nombre_dropi": r.Name, "stock": r.Stock}, nil
+		"flete_ciudades": r.FreightCities, "flete_aviso": r.FreightWarn, "nombre_dropi": r.Name, "stock": r.Stock, "ficha_actualizada": r.Details, "costo_aviso": r.CostWarn}, nil
 }
 
 // SyncAll refreshes every product that has a Dropi ID. Returns how many were

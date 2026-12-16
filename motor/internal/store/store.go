@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,9 +38,10 @@ func Open(dir string) (*Store, error) {
 
 // OpenPath opens a database at an explicit path (":memory:" works for tests).
 func OpenPath(path string) (*Store, error) {
-	dsn := path
+	dsn := ":memory:?_pragma=foreign_keys(1)"
 	if path != ":memory:" {
-		dsn = "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+		uriPath := (&url.URL{Path: path}).EscapedPath()
+		dsn = "file:" + uriPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -88,6 +90,11 @@ func (s *Store) migrate() error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone, id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_wa ON messages(wa_id) WHERE wa_id <> ''`,
+		`CREATE TABLE IF NOT EXISTS whatsapp_inbox (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			digest TEXT NOT NULL UNIQUE,
+			body BLOB NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS orders (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			phone TEXT NOT NULL,
@@ -177,7 +184,19 @@ func (s *Store) migrate() error {
 			created_at TIMESTAMP NOT NULL,
 			updated_at TIMESTAMP NOT NULL
 		)`,
+		`CREATE TRIGGER IF NOT EXISTS unlink_candidate_on_product_delete
+			AFTER DELETE ON products BEGIN
+			UPDATE candidates SET product_sku='', status=CASE WHEN status='convertido' THEN 'nuevo' ELSE status END
+			WHERE product_sku=OLD.sku;
+		END`,
+		`UPDATE candidates SET product_sku='', status=CASE WHEN status='convertido' THEN 'nuevo' ELSE status END
+			WHERE (product_sku<>'' OR status='convertido')
+			AND NOT EXISTS (SELECT 1 FROM products WHERE sku=candidates.product_sku)`,
 	}
+	stmts = append(stmts, draftSchema, volumeSchema, chatDiscountSchema, productMediaSchema, `CREATE TABLE IF NOT EXISTS candidate_media (
+		id INTEGER PRIMARY KEY, candidate_id INTEGER NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+		name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+	)`, `CREATE INDEX IF NOT EXISTS candidate_media_candidate ON candidate_media(candidate_id)`)
 	for _, st := range stmts {
 		if _, err := s.db.Exec(st); err != nil {
 			return fmt.Errorf("migrar: %w\n%s", err, st)
@@ -187,11 +206,32 @@ func (s *Store) migrate() error {
 	if err := s.ensureColumn("contacts", "archived", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("messages", "reply_to_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("messages", "transcript", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("messages", "ad_sku", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	// Databases created before rejection reasons existed gain the column here.
 	if err := s.ensureColumn("orders", "reject_reason", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	return nil
+	if err := s.ensureColumn("orders", "auto_approval_since", "TIMESTAMP"); err != nil {
+		return err
+	}
+	for _, column := range []string{"research_key", "research", "landing_html", "landing_options", "stock_checked_at", "stock_check"} {
+		if err := s.ensureColumn("candidates", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureColumn("candidates", "active_ads", "INTEGER"); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS candidates_research_key ON candidates(research_key) WHERE research_key <> ''`)
+	return err
 }
 
 // ensureColumn adds a column to a table made by an older version of the Motor
@@ -290,7 +330,15 @@ func (s *Store) GetContact(ctx context.Context, phone string) (Contact, error) {
 // ListContacts returns contacts ordered by most recent activity, with a preview.
 // archived=false is the inbox; archived=true is the archive.
 func (s *Store) ListContacts(ctx context.Context, archived bool) ([]Contact, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+contactCols+` FROM contacts WHERE archived = ? ORDER BY COALESCE(last_message_at, created_at) DESC LIMIT 500`, boolInt(archived))
+	return s.SearchContacts(ctx, archived, "", 500, 0)
+}
+
+// SearchContacts searches the stored history as well as the contact details.
+func (s *Store) SearchContacts(ctx context.Context, archived bool, term string, limit, offset int) ([]Contact, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+contactCols+` FROM contacts c WHERE archived = ?
+		AND (?='' OR instr(lower(c.name),lower(?))>0 OR instr(c.phone,?)>0 OR EXISTS (
+			SELECT 1 FROM messages m WHERE m.phone=c.phone AND (instr(lower(m.body),lower(?))>0 OR instr(lower(m.transcript),lower(?))>0)))
+		ORDER BY COALESCE(last_message_at, created_at) DESC, phone LIMIT ? OFFSET ?`, boolInt(archived), term, term, term, term, term, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +357,7 @@ func (s *Store) ListContacts(ctx context.Context, archived bool) ([]Contact, err
 	}
 	for i := range out {
 		var body, kind string
-		err := s.db.QueryRowContext(ctx, `SELECT body, kind FROM messages WHERE phone = ? ORDER BY id DESC LIMIT 1`, out[i].Phone).Scan(&body, &kind)
+		err := s.db.QueryRowContext(ctx, `SELECT body, kind FROM messages WHERE phone = ? AND kind<>'context_reset' ORDER BY id DESC LIMIT 1`, out[i].Phone).Scan(&body, &kind)
 		if err == nil {
 			if body == "" {
 				body = "[" + kind + "]"
@@ -392,16 +440,19 @@ const (
 
 // Message is one chat bubble.
 type Message struct {
-	ID        int64     `json:"id"`
-	Phone     string    `json:"phone"`
-	Direction string    `json:"direction"`
-	Sender    string    `json:"sender"`
-	Kind      string    `json:"kind"`
-	Body      string    `json:"body"`
-	MediaPath string    `json:"media_path,omitempty"`
-	WAID      string    `json:"wa_id,omitempty"`
-	Status    string    `json:"status,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	AdSKU      string    `json:"sku_anuncio,omitempty"`
+	ID         int64     `json:"id"`
+	Phone      string    `json:"phone"`
+	Direction  string    `json:"direction"`
+	Sender     string    `json:"sender"`
+	Kind       string    `json:"kind"`
+	Body       string    `json:"body"`
+	MediaPath  string    `json:"media_path,omitempty"`
+	WAID       string    `json:"wa_id,omitempty"`
+	Status     string    `json:"status,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	ReplyToID  int64     `json:"-"`
+	Transcript string    `json:"transcript,omitempty"`
 }
 
 // ErrDuplicate is returned when a WhatsApp message id was already stored
@@ -417,9 +468,14 @@ func (s *Store) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if m.Kind == "" {
 		m.Kind = "text"
 	}
-	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO messages(phone, direction, sender, kind, body, media_path, wa_id, status, created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		m.Phone, m.Direction, m.Sender, m.Kind, m.Body, m.MediaPath, m.WAID, m.Status, m.CreatedAt)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return m, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO messages(phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, ad_sku) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		m.Phone, m.Direction, m.Sender, m.Kind, m.Body, m.MediaPath, m.WAID, m.Status, m.CreatedAt, m.ReplyToID, m.AdSKU)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return m, ErrDuplicate
@@ -431,7 +487,7 @@ func (s *Store) AddMessage(ctx context.Context, m Message) (Message, error) {
 		// A message delivered late carries an old timestamp: it must not move
 		// the chat's "last activity" backwards. Compared in Go because the
 		// stored times are text and may carry different zones.
-		c, gerr := s.GetContact(ctx, m.Phone)
+		c, gerr := scanContact(tx.QueryRowContext(ctx, `SELECT `+contactCols+` FROM contacts WHERE phone = ?`, m.Phone))
 		if gerr != nil {
 			return m, gerr
 		}
@@ -442,36 +498,29 @@ func (s *Store) AddMessage(ctx context.Context, m Message) (Message, error) {
 		if c.LastInboundAt != nil && c.LastInboundAt.After(li) {
 			li = *c.LastInboundAt
 		}
-		_, err = s.db.ExecContext(ctx, `UPDATE contacts SET last_message_at = ?, last_inbound_at = ?, unread = unread + 1 WHERE phone = ?`, lm.UTC(), li.UTC(), m.Phone)
+		_, err = tx.ExecContext(ctx, `UPDATE contacts SET last_message_at = ?, last_inbound_at = ?, unread = unread + 1 WHERE phone = ?`, lm.UTC(), li.UTC(), m.Phone)
 	} else {
-		_, err = s.db.ExecContext(ctx, `UPDATE contacts SET last_message_at = ? WHERE phone = ?`, m.CreatedAt, m.Phone)
+		// A recovered outbound message must not make the conversation look older.
+		c, gerr := scanContact(tx.QueryRowContext(ctx, `SELECT `+contactCols+` FROM contacts WHERE phone = ?`, m.Phone))
+		if gerr != nil {
+			return m, gerr
+		}
+		at := m.CreatedAt
+		if c.LastMessageAt != nil && c.LastMessageAt.After(at) {
+			at = *c.LastMessageAt
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE contacts SET last_message_at = ? WHERE phone = ?`, at.UTC(), m.Phone)
 	}
-	return m, err
+	if err != nil {
+		return m, err
+	}
+	return m, tx.Commit()
 }
 
 // MsgLate marks an inbound message that reached the Motor long after it was
 // written (WhatsApp delivered it late, e.g. after the Motor was off). It is
 // stored for the owner to see but the AI never answers it nor reads it.
 const MsgLate = "tardio"
-
-// LatestMessageAt returns the creation time of the newest message of a chat
-// (any direction); ok is false for an empty chat.
-func (s *Store) LatestMessageAt(ctx context.Context, phone string) (time.Time, bool) {
-	ms, err := s.RecentMessages(ctx, phone, 30)
-	if err != nil || len(ms) == 0 {
-		return time.Time{}, false
-	}
-	var latest time.Time
-	for _, m := range ms {
-		if m.Status == MsgLate {
-			continue // a late message says nothing about where the chat is now
-		}
-		if m.CreatedAt.After(latest) {
-			latest = m.CreatedAt
-		}
-	}
-	return latest, !latest.IsZero()
-}
 
 // UpdateMessageStatus updates delivery status by WhatsApp id.
 func (s *Store) UpdateMessageStatus(ctx context.Context, waID, status string) error {
@@ -485,6 +534,13 @@ func (s *Store) SetMessageWAID(ctx context.Context, id int64, waID, status strin
 	return err
 }
 
+const messageCols = `id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, transcript, ad_sku`
+
+func (s *Store) SetAudioTranscript(ctx context.Context, id int64, transcript string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET transcript = ? WHERE id = ? AND direction = 'in' AND kind = 'audio'`, transcript, id)
+	return err
+}
+
 func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]Message, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -494,7 +550,7 @@ func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]Mes
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.Phone, &m.Direction, &m.Sender, &m.Kind, &m.Body, &m.MediaPath, &m.WAID, &m.Status, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Phone, &m.Direction, &m.Sender, &m.Kind, &m.Body, &m.MediaPath, &m.WAID, &m.Status, &m.CreatedAt, &m.ReplyToID, &m.Transcript, &m.AdSKU); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -507,19 +563,37 @@ func (s *Store) Messages(ctx context.Context, phone string, afterID int64, limit
 	if limit <= 0 {
 		limit = 500
 	}
-	return s.queryMessages(ctx, `SELECT id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at FROM messages
+	return s.queryMessages(ctx, `SELECT `+messageCols+` FROM messages
 		 WHERE phone = ? AND id > ? ORDER BY id ASC LIMIT ?`, phone, afterID, limit)
 }
 
 // RecentMessages returns the last n messages for a phone, oldest first.
 func (s *Store) RecentMessages(ctx context.Context, phone string, n int) ([]Message, error) {
-	return s.queryMessages(ctx, `SELECT id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at FROM
-		 (SELECT * FROM messages WHERE phone = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC`, phone, n)
+	return s.RecentMessagesThrough(ctx, phone, n, 0)
+}
+
+func (s *Store) OlderMessages(ctx context.Context, phone string, before int64, limit int) ([]Message, error) {
+	return s.ChatMessagePage(ctx, phone, before, 0, limit)
+}
+
+func (s *Store) ChatMessagePage(ctx context.Context, phone string, before, after int64, limit int) ([]Message, error) {
+	return s.queryMessages(ctx, `SELECT `+messageCols+` FROM (SELECT `+messageCols+` FROM messages WHERE phone=? AND kind<>'context_reset' AND id>? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?) ORDER BY id`, phone, after, before, before, limit)
+}
+
+// RecentMessagesThrough takes a snapshot of the conversation at the customer
+// message being answered. Earlier replies may have been sent after that message arrived.
+func (s *Store) RecentMessagesThrough(ctx context.Context, phone string, n int, throughID int64) ([]Message, error) {
+	return s.queryMessages(ctx, `SELECT `+messageCols+` FROM (
+		SELECT * FROM messages WHERE phone = ? AND id > `+contextCutoff+`
+		AND (reply_to_id = 0 OR reply_to_id > `+contextCutoff+`)
+		AND (? = 0 OR id <= ? OR (reply_to_id > 0 AND reply_to_id < ?))
+		ORDER BY id DESC LIMIT ?
+	) ORDER BY CASE WHEN reply_to_id > 0 THEN reply_to_id ELSE id END, id`, phone, phone, phone, throughID, throughID, throughID, n)
 }
 
 // GetMessage returns one message.
 func (s *Store) GetMessage(ctx context.Context, id int64) (Message, error) {
-	ms, err := s.queryMessages(ctx, `SELECT id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at FROM messages WHERE id = ?`, id)
+	ms, err := s.queryMessages(ctx, `SELECT `+messageCols+` FROM messages WHERE id = ?`, id)
 	if err != nil {
 		return Message{}, err
 	}
@@ -538,6 +612,8 @@ const (
 	AlertPaymentProof = "comprobante"
 	AlertError        = "error"
 	AlertInfo         = "info"
+	AlertRecovered    = "mensaje_recuperado"
+	AlertCancellation = "cancelacion"
 )
 
 // Alert is something the owner should look at.
@@ -561,6 +637,17 @@ func (s *Store) AddAlert(ctx context.Context, a Alert) (Alert, error) {
 	}
 	a.ID, _ = res.LastInsertId()
 	return a, nil
+}
+
+func (s *Store) AddOpenAlert(ctx context.Context, a Alert) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO alerts(phone,order_id,kind,message,created_at)
+		SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE phone=? AND kind=? AND resolved=0 AND (?=0 OR order_id=?))`,
+		a.Phone, a.OrderID, a.Kind, a.Message, now(), a.Phone, a.Kind, a.OrderID, a.OrderID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // OpenAlerts lists unresolved alerts, newest first.

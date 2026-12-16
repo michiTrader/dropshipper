@@ -187,8 +187,15 @@ func (c *cli) dropi(args []string) error {
 		if err != nil {
 			return err
 		}
-		c.p("Costo actualizado desde Dropi: $%s (antes $%s). Marcado como confirmado.",
-			catalog.FormatCOP(out["costo"].(int64)), catalog.FormatCOP(out["costo_anterior"].(int64)))
+		if w, _ := out["costo_aviso"].(string); w != "" {
+			c.p("%s", w)
+		} else {
+			c.p("Costo actualizado desde Dropi: $%s (antes $%s). Marcado como confirmado.",
+				catalog.FormatCOP(out["costo"].(int64)), catalog.FormatCOP(out["costo_anterior"].(int64)))
+		}
+		if updated, _ := out["ficha_actualizada"].(bool); updated {
+			c.p("Ficha del proveedor actualizada.")
+		}
 		if w, _ := out["flete_aviso"].(string); w != "" {
 			c.p("Aviso: el flete NO se pudo confirmar: %s", w)
 		} else if n, _ := out["flete_ciudades"].(int); n > 0 {

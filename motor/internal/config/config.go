@@ -20,6 +20,7 @@ import (
 
 // Config is the full runtime configuration.
 type Config struct {
+	BindHost     string
 	Port         int
 	DataDir      string
 	KnowledgeDir string
@@ -145,6 +146,7 @@ type PagoManual struct {
 type Autonomia struct {
 	// AutoAprobarPedidos: level 2. Off by default: every order waits for the owner.
 	AutoAprobarPedidos bool  `yaml:"auto_aprobar_pedidos" json:"auto_aprobar_pedidos"`
+	AutoEsperaMinutos  int   `yaml:"auto_espera_minutos" json:"auto_espera_minutos"`
 	AutoMaxValor       int64 `yaml:"auto_max_valor" json:"auto_max_valor"`
 	AutoSoloCOD        bool  `yaml:"auto_solo_contraentrega" json:"auto_solo_contraentrega"`
 	AutoSoloRiesgoBajo bool  `yaml:"auto_solo_riesgo_normal" json:"auto_solo_riesgo_normal"`
@@ -158,10 +160,14 @@ const DefaultEsperaAgruparSeg = 60
 type Conversacion struct {
 	// EsperaAgruparSeg: customers often send several short messages in a row;
 	// the agent waits this long after the last one before answering.
-	EsperaAgruparSeg int `yaml:"espera_agrupar_seg" json:"espera_agrupar_seg"`
+	EsperaAgruparSeg           int `yaml:"espera_agrupar_seg" json:"espera_agrupar_seg"`
+	EsperaMensajesSeparadosSeg int `yaml:"espera_mensajes_separados_seg" json:"espera_mensajes_separados_seg"`
 	// PausaEntreMensajesMs: delay between the bubbles of one answer (feels human).
-	PausaEntreMensajesMs int `yaml:"pausa_entre_mensajes_ms" json:"pausa_entre_mensajes_ms"`
-	HistorialMaximo      int `yaml:"historial_maximo" json:"historial_maximo"`
+	PausaEntreMensajesMs int       `yaml:"pausa_entre_mensajes_ms" json:"pausa_entre_mensajes_ms"`
+	HistorialMaximo      int       `yaml:"historial_maximo" json:"historial_maximo"`
+	SeguimientoActivo    bool      `yaml:"seguimiento_activo" json:"seguimiento_activo"`
+	SeguimientoMinutos   int       `yaml:"seguimiento_minutos" json:"seguimiento_minutos"`
+	SeguimientoDesde     time.Time `yaml:"-" json:"seguimiento_desde"`
 }
 
 // FinanzasConf holds the default economic assumptions.
@@ -191,7 +197,7 @@ type EnvioConf struct {
 // CazadorConf holds the thresholds used to judge a candidate product. They
 // are rules of thumb the owner can change from the panel.
 type CazadorConf struct {
-	// MinVentas7d: fewer sales than this in 7 days = weak demand (default 10).
+	// MinVentas7d: fewer sales than this in 7 days = weak demand (default 50).
 	MinVentas7d int `yaml:"min_ventas_7d" json:"min_ventas_7d"`
 	// CPAMinimo: after costs, returns and the safety margin, the product must
 	// leave at least this much (COP) to spend on ads per order (default 15000).
@@ -348,6 +354,7 @@ func Load(baseDir string) (*Config, error) {
 	loadDotEnv(filepath.Join(baseDir, ".env"))
 
 	cfg := &Config{
+		BindHost:     env("BIND_HOST", "0.0.0.0"),
 		Port:         envInt("PORT", 8080),
 		DataDir:      env("DATA_DIR", filepath.Join(baseDir, "data")),
 		KnowledgeDir: env("KNOWLEDGE_DIR", filepath.Join(baseDir, "knowledge")),
@@ -402,7 +409,11 @@ func LoadNegocio(path string) (Negocio, error) {
 
 // DefaultNegocio returns safe defaults (human approval for everything).
 func DefaultNegocio() Negocio {
-	n := Negocio{}
+	n := Negocio{
+		Autonomia:    Autonomia{AutoEsperaMinutos: 10},
+		Conversacion: Conversacion{EsperaMensajesSeparadosSeg: 120},
+		Cazador:      CazadorConf{MaxAnunciantes: 5},
+	}
 	n.ApplyDefaults()
 	return n
 }
@@ -460,7 +471,7 @@ func (n *Negocio) ApplyDefaults() {
 		n.Envio.MaxDias = 0
 	}
 	if n.Cazador.MinVentas7d <= 0 {
-		n.Cazador.MinVentas7d = 10
+		n.Cazador.MinVentas7d = 50
 	}
 	if n.Cazador.CPAMinimo <= 0 {
 		n.Cazador.CPAMinimo = 15000

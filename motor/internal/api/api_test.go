@@ -16,6 +16,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/config"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
+	"github.com/michiTrader/dropshipper/motor/internal/dropi"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/llm"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
@@ -420,6 +421,56 @@ func TestProductsMultiProductFlow(t *testing.T) {
 	}
 	if r := e.do("DELETE", "/api/productos/LULLA-60", nil); r.Code != 200 {
 		t.Fatalf("an inactive product without orders can be deleted: %d %s", r.Code, r.Body)
+	}
+}
+
+func TestPreviewDropiProductKeepsSalePriceSeparate(t *testing.T) {
+	e := newEnv(t, "")
+	path := "/api/productos/dropi/2313224"
+	if r := e.do("GET", path, nil); r.Code < 400 {
+		t.Fatalf("accepted without Dropi connection: %s", r.Body)
+	}
+	if err := e.set.Update(t.Context(), func(st *settings.Settings) error {
+		st.Dropi.Token = "tok-dropi-pruebas"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	client := e.srv.Hub.Dropi().(*dropi.Client)
+	lookups := 0
+	client.HTTP.Transport = orderTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/products/v2/2313224") {
+			t.Fatalf("unexpected lookup: %s %s", r.Method, r.URL.Path)
+		}
+		lookups++
+		body := `{"objects":{"id":2313224,"name":"Pizarra LED","sku":"RH03051","sale_price":22500,"suggested_price":49900,"description":"Pizarra LED de acrílico."}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if r := e.do("GET", "/api/productos/dropi/RH03051", nil); r.Code < 400 {
+		t.Fatalf("accepted a SKU as a Dropi ID: %s", r.Body)
+	}
+	r := e.do("GET", path, nil)
+	preview := r.json(t)
+	if r.Code != 200 || preview["id"] != "2313224" || preview["sku"] != "RH03051" || preview["nombre"] != "Pizarra LED" ||
+		preview["costo"] != float64(22500) || preview["precio_sugerido"] != float64(49900) || preview["ofertas"] != nil {
+		t.Fatalf("incorrect preview: %d %s", r.Code, r.Body)
+	}
+	if _, exists := e.cat.Get("RH03051"); exists {
+		t.Fatal("preview saved a product")
+	}
+	p := newProduct("RH03051")
+	p["dropi_product_id"] = "2313224"
+	p["ficha_proveedor_dropi"] = preview["ficha_proveedor_dropi"]
+	p["ofertas"] = []catalog.Offer{{ID: "x1", Units: 1, Price: 89900}}
+	if r := e.do("POST", "/api/productos", p); r.Code != 200 {
+		t.Fatalf("creation failed: %d %s", r.Code, r.Body)
+	}
+	saved, ok := e.cat.Get("RH03051")
+	if !ok || saved.Active || saved.Offers[0].Price != 89900 || saved.Short != "Pizarra LED de acrílico." {
+		t.Fatalf("incorrect saved offer: %+v", saved)
+	}
+	if r := e.do("GET", path, nil); r.Code != 200 || r.json(t)["sku_existente"] != "RH03051" || lookups != 1 {
+		t.Fatalf("already linked product not found: %d %s, lookups=%d", r.Code, r.Body, lookups)
 	}
 }
 

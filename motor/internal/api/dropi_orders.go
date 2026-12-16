@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
@@ -16,13 +15,31 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 )
 
-// dropiCreateMu serialises order creation in Dropi: two clicks (or a click and
-// the automatic creation on approval) must never produce two orders.
-var dropiCreateMu sync.Mutex
-
 func (s *Server) dropiOrderRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/pedidos/ultimo-envio", s.latestShipment)
 	api.HandleFunc("POST /api/pedidos/{id}/crear-en-dropi", s.createInDropiHandler)
 	api.HandleFunc("POST /api/pedidos/{id}/transportadora", s.setCarrier)
+}
+
+func (s *Server) latestShipment(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Store.LatestShipment(r.Context())
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ShipAutoApproved uses the same Dropi handoff as the owner's approval button.
+func (s *Server) ShipAutoApproved(ctx context.Context, o store.Order) store.Order {
+	if strings.HasPrefix(o.Phone, "sim-") {
+		return o
+	}
+	if s.Settings.Get().Negocio.Dropi.Modo == "api" {
+		o, _ = s.autoCreateInDropi(ctx, o)
+	}
+	s.Engine.Events.Publish(convo.Event{Type: "pedido", Phone: o.Phone, ID: o.ID})
+	return o
 }
 
 // DropiOutcome tells the panel what happened with the automatic Dropi order.
@@ -110,6 +127,9 @@ func createdMsg(o store.Order) string {
 func (s *Server) autoCreateInDropi(ctx context.Context, o store.Order) (store.Order, DropiOutcome) {
 	o2, err := s.CreateInDropi(ctx, o)
 	if err != nil {
+		if saved, readErr := s.Store.GetOrder(ctx, o.ID); readErr == nil && saved.DropiOrderID != "" {
+			return saved, DropiOutcome{Status: "creado", Message: createdMsg(saved)}
+		}
 		_, _ = s.Store.AddAlert(ctx, store.Alert{Phone: o.Phone, OrderID: o.ID, Kind: store.AlertError,
 			Message: fmt.Sprintf("El pedido #%d quedó aprobado pero NO se creó en Dropi: %s", o.ID, err.Error())})
 		return o, DropiOutcome{Status: "error", Message: err.Error()}
@@ -120,8 +140,8 @@ func (s *Server) autoCreateInDropi(ctx context.Context, o store.Order) (store.Or
 // CreateInDropi creates the order in Dropi and records its id (and the guide
 // when Dropi already has it). It refuses to run twice for the same order.
 func (s *Server) CreateInDropi(ctx context.Context, o store.Order) (store.Order, error) {
-	dropiCreateMu.Lock()
-	defer dropiCreateMu.Unlock()
+	unlock := s.Sales.LockDispatch()
+	defer unlock()
 
 	// Re-read inside the lock: a concurrent request may have created it.
 	cur, err := s.Store.GetOrder(ctx, o.ID)
@@ -148,6 +168,9 @@ func (s *Server) CreateInDropi(ctx context.Context, o store.Order) (store.Order,
 		return o, fmt.Errorf("el producto %q ya no existe en el catálogo", o.ProductSKU)
 	}
 	if err := checkDropiReady(o, p); err != nil {
+		return o, err
+	}
+	if err := s.Sales.VerifyVolumeOrder(ctx, o); err != nil {
 		return o, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)

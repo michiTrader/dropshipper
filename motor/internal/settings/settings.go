@@ -101,8 +101,31 @@ func (p *Provider) Validate() error {
 
 // IA is the list of AI providers and which one is active.
 type IA struct {
-	Providers []Provider `json:"proveedores"`
-	ActiveID  string     `json:"activo"`
+	Providers       []Provider `json:"proveedores"`
+	ActiveID        string     `json:"activo"`
+	AudioProviderID string     `json:"proveedor_audio,omitempty"`
+}
+
+// AudioBackend restricts credentials to supported first-party endpoints.
+func (p Provider) AudioBackend() string {
+	u, err := url.Parse(p.BaseURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || p.APIKey == "" {
+		return ""
+	}
+	switch u.Host {
+	case "api.openai.com":
+		return "openai"
+	case "api.deepseek.com":
+		return "deepseek"
+	}
+	return ""
+}
+
+func (p Provider) SupportsAudio() bool { return p.AudioBackend() != "" }
+
+func (ia IA) AudioProvider() (Provider, bool) {
+	p, ok := ia.Provider(ia.AudioProviderID)
+	return p, ok && ia.AudioProviderID != "" && p.SupportsAudio()
 }
 
 // Provider finds a provider by id.
@@ -165,13 +188,28 @@ func CleanNgrokDomain(v string) string {
 
 // Settings is the complete configuration.
 type Settings struct {
-	IA       IA                    `json:"ia"`
-	WhatsApp config.WhatsAppConfig `json:"whatsapp"`
-	Wompi    config.WompiConfig    `json:"wompi"`
-	Dropi    config.DropiConfig    `json:"dropi"`
-	Ngrok    Ngrok                 `json:"ngrok"`
-	General  General               `json:"general"`
-	Negocio  config.Negocio        `json:"negocio"`
+	IA         IA                    `json:"ia"`
+	WhatsApp   config.WhatsAppConfig `json:"whatsapp"`
+	Wompi      config.WompiConfig    `json:"wompi"`
+	Dropi      config.DropiConfig    `json:"dropi"`
+	Dropkiller DropkillerSession     `json:"dropkiller"`
+	Ngrok      Ngrok                 `json:"ngrok"`
+	General    General               `json:"general"`
+	Negocio    config.Negocio        `json:"negocio"`
+}
+
+// DropkillerSession is private OAuth configuration stored with the panel settings.
+type DropkillerSession struct {
+	ClientID  string    `json:"client_id"`
+	TokenURL  string    `json:"token_url"`
+	RevokeURL string    `json:"revoke_url"`
+	Access    string    `json:"access_token"`
+	Refresh   string    `json:"refresh_token"`
+	Expires   time.Time `json:"expires"`
+}
+
+func (s DropkillerSession) Connected() bool {
+	return s.ClientID != "" && s.TokenURL != "" && (s.Access != "" || s.Refresh != "")
 }
 
 // Active returns the active provider (ok=false when none).
@@ -281,8 +319,20 @@ func (s *Settings) Validate() error {
 	if n.Autonomia.AutoMaxValor < 0 {
 		return errors.New("el valor máximo de auto-aprobación no puede ser negativo")
 	}
+	if m := n.Autonomia.AutoEsperaMinutos; m < 0 || m > 1440 {
+		return errors.New("la espera de aprobación automática debe estar entre 0 y 1440 minutos")
+	}
 	if n.Conversacion.EsperaAgruparSeg < 0 || n.Conversacion.HistorialMaximo < 4 {
 		return errors.New("revisa la espera de agrupación (≥0) y el historial (≥4 mensajes)")
+	}
+	if wait := n.Conversacion.EsperaMensajesSeparadosSeg; wait < 0 || wait > 600 {
+		return errors.New("la espera para mensajes separados debe estar entre 0 y 600 segundos")
+	}
+	if m := n.Conversacion.SeguimientoMinutos; m < 0 || m >= 24*60 || (n.Conversacion.SeguimientoActivo && m == 0) {
+		return errors.New("el seguimiento debe esperar entre 1 y 1439 minutos")
+	}
+	if _, ok := s.IA.AudioProvider(); !ok {
+		s.IA.AudioProviderID = ""
 	}
 	return nil
 }
@@ -322,15 +372,16 @@ func NewToken() string {
 // ---------- manager ----------
 
 const (
-	keyIA       = "ia"
-	keyWhatsApp = "whatsapp"
-	keyWompi    = "wompi"
-	keyDropi    = "dropi"
-	keyNgrok    = "ngrok"
-	keyGeneral  = "general"
-	keyNegocio  = "negocio"
-	keyReady    = "_seeded"
-	keyMigWait  = "_mig_espera_60"
+	keyIA         = "ia"
+	keyWhatsApp   = "whatsapp"
+	keyWompi      = "wompi"
+	keyDropi      = "dropi"
+	keyDropkiller = "dropkiller"
+	keyNgrok      = "ngrok"
+	keyGeneral    = "general"
+	keyNegocio    = "negocio"
+	keyReady      = "_seeded"
+	keyMigWait    = "_mig_espera_60"
 )
 
 // Manager persists Settings and notifies listeners on every change.
@@ -386,7 +437,7 @@ func Open(ctx context.Context, st *store.Store, seedFn func() Settings) (*Manage
 }
 
 func (m *Manager) persist(ctx context.Context, s Settings) error {
-	parts := map[string]any{keyIA: s.IA, keyWhatsApp: s.WhatsApp, keyWompi: s.Wompi, keyDropi: s.Dropi, keyNgrok: s.Ngrok, keyGeneral: s.General, keyNegocio: s.Negocio}
+	parts := map[string]any{keyIA: s.IA, keyWhatsApp: s.WhatsApp, keyWompi: s.Wompi, keyDropi: s.Dropi, keyDropkiller: s.Dropkiller, keyNgrok: s.Ngrok, keyGeneral: s.General, keyNegocio: s.Negocio}
 	for k, v := range parts {
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -412,7 +463,7 @@ func (m *Manager) load(ctx context.Context) (Settings, error) {
 		return json.Unmarshal([]byte(raw), dst)
 	}
 	s.Negocio = config.DefaultNegocio()
-	for k, dst := range map[string]any{keyIA: &s.IA, keyWhatsApp: &s.WhatsApp, keyWompi: &s.Wompi, keyDropi: &s.Dropi, keyNgrok: &s.Ngrok, keyGeneral: &s.General, keyNegocio: &s.Negocio} {
+	for k, dst := range map[string]any{keyIA: &s.IA, keyWhatsApp: &s.WhatsApp, keyWompi: &s.Wompi, keyDropi: &s.Dropi, keyDropkiller: &s.Dropkiller, keyNgrok: &s.Ngrok, keyGeneral: &s.General, keyNegocio: &s.Negocio} {
 		if err := get(k, dst); err != nil {
 			return s, fmt.Errorf("leer configuración %q: %w", k, err)
 		}

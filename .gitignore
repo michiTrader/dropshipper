@@ -8,6 +8,7 @@ motor/data/
 # binarios
 motor/motor
 motor/motor.exe
+motor/motor-next.exe
 motor/bin/
 dist/
 node_modules/

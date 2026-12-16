@@ -11,6 +11,7 @@ import (
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
+	"github.com/michiTrader/dropshipper/motor/internal/dropkiller"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/hunter"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
@@ -22,10 +23,18 @@ func (s *Server) hunterRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/candidatos", s.listCandidates)
 	api.HandleFunc("POST /api/candidatos", s.saveCandidate)
 	api.HandleFunc("POST /api/candidatos/calcular", s.calcCandidate)
+	api.HandleFunc("POST /api/candidatos/cotizar", s.quoteCandidate)
+	api.HandleFunc("POST /api/candidatos/{id}/stock", s.refreshCandidateStock)
 	api.HandleFunc("PUT /api/candidatos/{id}", s.saveCandidate)
 	api.HandleFunc("DELETE /api/candidatos/{id}", s.deleteCandidate)
 	api.HandleFunc("POST /api/candidatos/{id}/traer-dropi", s.candidateFromDropi)
 	api.HandleFunc("POST /api/candidatos/{id}/crear-producto", s.candidateToProduct)
+	api.HandleFunc("GET /api/candidatos/{id}/material", s.candidateMedia)
+	api.HandleFunc("POST /api/candidatos/{id}/material", s.candidateMedia)
+	api.HandleFunc("GET /api/candidatos/{id}/material/{media}", s.candidateMediaFile)
+	api.HandleFunc("DELETE /api/candidatos/{id}/material/{media}", s.candidateMediaFile)
+	api.HandleFunc("GET /api/candidatos/{id}/landing", s.getCandidateLanding)
+	api.HandleFunc("POST /api/candidatos/{id}/landing", s.generateCandidateLanding)
 }
 
 type candidateOut struct {
@@ -63,6 +72,9 @@ func readCandidate(r *http.Request) (store.Candidate, error) {
 		return store.Candidate{}, errors.New("los datos del producto no son válidos")
 	}
 	c := in.Candidate
+	if c.ActiveAds != nil && *c.ActiveAds < 0 {
+		return store.Candidate{}, errors.New("la cantidad de anuncios activos no puede ser negativa")
+	}
 	c.Stock, c.Sales7d, c.Advertisers = -1, -1, -1
 	if in.Stock != nil {
 		c.Stock = *in.Stock
@@ -92,6 +104,19 @@ func (s *Server) saveCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.ID, c.ProductSKU = 0, "" // never trusted from the client
+	if c.Research != nil {
+		if !strings.HasPrefix(c.Research.Key, "dropkiller:") || len(c.Research.Key) > 240 {
+			writeErr(w, errors.New("la referencia del hallazgo no es válida"))
+			return
+		}
+		c.Research.Image = dropkiller.PublicImageURL(c.Research.Image)
+		c.Research.DropkillerURL = dropkiller.DropkillerURL(c.Research.DropkillerURL)
+		if c.Research.ScopePending && r.Method == http.MethodPost {
+			c.DropiProductID = ""
+			c.Cost, c.SalePrice, c.Freight = 0, 0, 0
+			c.Stock, c.Sales7d, c.Advertisers = -1, -1, -1
+		}
+	}
 	if v := r.PathValue("id"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -160,7 +185,13 @@ func (s *Server) candidateFromDropi(w http.ResponseWriter, r *http.Request) {
 	if dp.Cost > 0 {
 		c.Cost = dp.Cost
 	}
-	c.Stock = dp.Stock
+	if dp.ID == c.DropiProductID && (dp.Country == "" || colombia(dp.Country)) && dp.StockKnown && dp.Stock >= 0 {
+		if err := s.Store.RecordCandidateStock(r.Context(), c, "confirmado", dp.Stock); err != nil {
+			writeErr(w, err)
+			return
+		}
+		c.Stock = dp.Stock
+	}
 	if dp.SalePrice > 0 && c.SalePrice == 0 {
 		c.SalePrice = dp.SalePrice
 	}
@@ -235,6 +266,13 @@ func (s *Server) candidateToProduct(w http.ResponseWriter, r *http.Request) {
 		Offers: []catalog.Offer{{ID: "x1", Label: "1 unidad", Units: 1, Price: c.SalePrice, Highlight: true}},
 	}
 	cleanProduct(&p)
+	var savedDetails, notice string
+	if c.DropiProductID != "" {
+		if c.Research != nil && c.Research.DropiVerified {
+			savedDetails = c.Research.Description
+		}
+		notice = s.fillProduct(r.Context(), &p, savedDetails)
+	}
 	if _, err := s.Catalog.Save(r.Context(), p); err != nil {
 		writeErr(w, err)
 		return
@@ -249,5 +287,5 @@ func (s *Server) candidateToProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Engine.Events.Publish(convo.Event{Type: "producto"})
 	out := s.judge(saved)
-	writeJSON(w, 200, map[string]any{"candidato": out, "sku": sku})
+	writeJSON(w, 200, map[string]any{"candidato": out, "sku": sku, "aviso_ficha": notice})
 }

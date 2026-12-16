@@ -237,11 +237,16 @@ func (c *Client) Quote(ctx context.Context, in QuoteInput) ([]Quote, error) {
 
 // Product is what the panel needs from a Dropi catalog entry.
 type Product struct {
-	ID        string `json:"id"`
-	Name      string `json:"nombre"`
-	Cost      int64  `json:"costo"`
-	SalePrice int64  `json:"precio_sugerido"`
-	Stock     int64  `json:"stock"`
+	ID         string `json:"id"`
+	Name       string `json:"nombre"`
+	Details    string `json:"ficha_proveedor,omitempty"`
+	SKU        string `json:"sku,omitempty"`
+	Cost       int64  `json:"costo"`
+	SalePrice  int64  `json:"precio_sugerido"`
+	Stock      int64  `json:"stock"`
+	Image      string `json:"imagen,omitempty"`
+	Country    string `json:"pais,omitempty"`
+	StockKnown bool   `json:"-"`
 	// Variations counts the product's variations (0 = a SIMPLE product).
 	Variations int `json:"-"`
 }
@@ -260,15 +265,45 @@ func (c *Client) Product(ctx context.Context, id string) (Product, error) {
 	if obj == nil {
 		return Product{}, errors.New("Dropi no devolvió el producto")
 	}
+	if found := idStr(obj, "id", "product_id", "producto_id"); found != "" && found != strings.TrimSpace(id) {
+		return Product{}, fmt.Errorf("Dropi no devolvió el producto %s", id)
+	}
 	p := Product{ID: strings.TrimSpace(id)}
 	p.Name = str(obj, "name", "nombre", "title")
 	p.Cost = num(obj, "sale_price", "cost", "costo", "price", "precio_proveedor", "supplier_price")
 	p.SalePrice = num(obj, "suggested_price", "precio_sugerido", "sugested_price")
 	p.Stock = num(obj, "stock", "total_stock", "quantity")
+	productEvidence(&p, obj)
 	if p.Name == "" && p.Cost == 0 {
 		return Product{}, errors.New("el producto de Dropi llegó sin nombre ni costo")
 	}
 	return p, nil
+}
+
+func productEvidence(p *Product, obj map[string]any) {
+	p.Details = supplierDetails(obj)
+	p.SKU = str(obj, "sku", "supplier_sku", "codigo_sku")
+	p.Image = str(obj, "image_url", "image", "photo", "imagen", "thumbnail")
+	if p.Image == "" {
+		for _, item := range asList(obj["images"]) {
+			switch image := item.(type) {
+			case string:
+				p.Image = image
+			case map[string]any:
+				p.Image = str(image, "url", "src", "image_url", "path")
+			}
+			if p.Image != "" {
+				break
+			}
+		}
+	}
+	p.Country = str(obj, "country_code", "country", "country_name", "pais")
+	for _, key := range []string{"stock", "total_stock", "quantity", "existencias"} {
+		if _, ok := toInt(obj[key]); ok {
+			p.StockKnown = true
+			break
+		}
+	}
 }
 
 // OrderResult is what the Motor keeps from Dropi's answer to a created order.

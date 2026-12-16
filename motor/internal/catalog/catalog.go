@@ -26,6 +26,8 @@ type Offer struct {
 	Label     string `yaml:"etiqueta" json:"etiqueta"`
 	Units     int    `yaml:"unidades" json:"unidades"`
 	Price     int64  `yaml:"precio" json:"precio"`
+	UnitPrice int64  `yaml:"tarifa_unitaria,omitempty" json:"tarifa_unitaria,omitempty"`
+	Minimum   bool   `yaml:"desde,omitempty" json:"desde,omitempty"`
 	Highlight bool   `yaml:"destacada" json:"destacada"`
 }
 
@@ -59,6 +61,8 @@ type Product struct {
 	Freight        int64    `yaml:"flete_estimado" json:"flete_estimado"`
 	CostConfirmed  bool     `yaml:"costo_confirmado" json:"costo_confirmado"`
 	DropiProductID string   `yaml:"dropi_product_id" json:"dropi_product_id"`
+	DropiDetails   string   `yaml:"ficha_proveedor_dropi,omitempty" json:"ficha_proveedor_dropi,omitempty"`
+	MetaAdIDs      []string `yaml:"meta_ad_ids,omitempty" json:"meta_ad_ids,omitempty"`
 	// FreightConfirmed is true when Freight was copied from real Dropi quotes
 	// (not typed by hand); DropiSyncedAt is when cost and freight were last
 	// read from Dropi (RFC 3339, empty = never).
@@ -79,12 +83,12 @@ func (p Product) Offer(id string) (Offer, bool) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	for _, o := range p.Offers {
 		if strings.ToLower(o.ID) == id {
-			return o, true
+			return o.AtQuantity(o.Units)
 		}
 	}
 	for _, o := range p.Offers {
-		if id == fmt.Sprint(o.Units) || strings.HasPrefix(id, fmt.Sprint(o.Units)+" ") {
-			return o, true
+		if !o.Minimum && (id == fmt.Sprint(o.Units) || strings.HasPrefix(id, fmt.Sprint(o.Units)+" ")) {
+			return o.AtQuantity(o.Units)
 		}
 	}
 	return Offer{}, false
@@ -121,6 +125,7 @@ func ReadYAML(raw []byte) (Product, error) {
 	if err := p.Validate(); err != nil {
 		return p, err
 	}
+	p.resolveOfferTotals()
 	return p, nil
 }
 
@@ -258,14 +263,21 @@ func (p Product) Validate() error {
 		return errors.New("el costo y el flete no pueden ser negativos")
 	}
 	seen := map[string]bool{}
+	minimums := map[int]bool{}
 	for _, o := range p.Offers {
-		if strings.TrimSpace(o.ID) == "" || o.Price <= 0 || o.Units <= 0 {
+		if _, valid := o.AtQuantity(o.Units); strings.TrimSpace(o.ID) == "" || !valid {
 			return fmt.Errorf("producto %s: cada oferta necesita identificador, unidades y precio mayores que cero", p.SKU)
 		}
 		if seen[strings.ToLower(o.ID)] {
 			return fmt.Errorf("producto %s: la oferta %s está repetida", p.SKU, o.ID)
 		}
 		seen[strings.ToLower(o.ID)] = true
+		if o.Minimum {
+			if minimums[o.Units] {
+				return fmt.Errorf("producto %s: hay dos ofertas desde %d unidades", p.SKU, o.Units)
+			}
+			minimums[o.Units] = true
+		}
 	}
 	return nil
 }
@@ -281,9 +293,19 @@ func (c *Catalog) persist(ctx context.Context, p Product) error {
 // Save creates or updates a product (SKU is normalized to upper case).
 func (c *Catalog) Save(ctx context.Context, p Product) (Product, error) {
 	p.SKU = NormalizeSKU(p.SKU)
+	p.DropiDetails = CleanSupplierDetails(p.DropiDetails)
+	if len(p.MetaAdIDs) > 100 {
+		return p, errors.New("el producto admite hasta 100 anuncios")
+	}
+	for _, id := range p.MetaAdIDs {
+		if id == "" || len(id) > 32 || strings.Trim(id, "0123456789") != "" {
+			return p, errors.New("los IDs de anuncios deben ser numéricos")
+		}
+	}
 	if err := p.Validate(); err != nil {
 		return p, err
 	}
+	p.resolveOfferTotals()
 	if c.st != nil {
 		c.mu.RLock()
 		old, exists := c.bySKU[p.SKU]
@@ -301,6 +323,25 @@ func (c *Catalog) Save(ctx context.Context, p Product) (Product, error) {
 	c.putLocked(p)
 	c.mu.Unlock()
 	return p, nil
+}
+
+func (c *Catalog) ProductByAd(id string) (Product, bool) {
+	if id == "" {
+		return Product{}, false
+	}
+	var match Product
+	for _, p := range c.Active() {
+		for _, ad := range p.MetaAdIDs {
+			if ad == id && match.SKU != "" && match.SKU != p.SKU {
+				return Product{}, false
+			}
+			if ad == id {
+				match = p
+				break
+			}
+		}
+	}
+	return match, match.SKU != ""
 }
 
 // SetActive turns a product on or off. At least one product must stay active,
@@ -471,7 +512,11 @@ func (p Product) Sheet() string {
 		if o.Highlight {
 			star = " ⭐ recomendada"
 		}
-		fmt.Fprintf(&b, "- oferta_id=%s · %s · $%s%s\n", o.ID, o.Label, FormatCOP(o.Price), star)
+		if o.Minimum {
+			fmt.Fprintf(&b, "- Desde %d unidades: $%s cada una%s. Usa cotizar_volumen con la cantidad pedida.\n", o.Units, FormatCOP(o.UnitPrice), star)
+		} else if exact, ok := o.AtQuantity(o.Units); ok {
+			fmt.Fprintf(&b, "- oferta_id=%s · %s · %d unidades por $%s%s\n", o.ID, o.Label, o.Units, FormatCOP(exact.Price), star)
+		}
 	}
 	fmt.Fprintf(&b, "Envío: %s. Ciudades principales: %s. Otras zonas: %s.\n", p.Shipping.Cost, p.Shipping.MainCities, p.Shipping.Others)
 	fmt.Fprintf(&b, "Garantía: %s\n", strings.TrimSpace(p.Guarantee))

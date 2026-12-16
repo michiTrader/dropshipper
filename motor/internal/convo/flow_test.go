@@ -146,8 +146,8 @@ func TestFlowMedellinCOD(t *testing.T) {
 
 	r.llm.push(text("¡Hola! Soy Sofi 😊\n\n¿Cómo has estado durmiendo?"))
 	r.say(t, phone, "Hola, info de las gomitas")
-	if out := lastOut(t, r.st, phone); len(out) != 2 || out[0].Sender != store.SenderAI {
-		t.Fatalf("expected 2 AI bubbles, got %+v", out)
+	if out := lastOut(t, r.st, phone); len(out) != 1 || out[0].Sender != store.SenderAI || !strings.Contains(out[0].Body, "durmiendo") {
+		t.Fatalf("expected one AI message preserving the answer, got %+v", out)
 	}
 
 	r.llm.push(
@@ -265,7 +265,8 @@ func TestFlowRedZoneFullAdvance(t *testing.T) {
 		}),
 		text("Resumen"),
 	)
-	r.say(t, phone, "datos")
+	// The buyer has accepted the purchase before providing shipping data.
+	r.say(t, phone, "Quiero comprar, te paso mis datos")
 	o, _ := r.st.OpenOrderFor(context.Background(), phone)
 	if o.PaymentPolicy != rules.PayFullAdvance || o.AdvanceAmount != 199900 || o.CODAmount != 0 {
 		t.Fatalf("red zone: %+v", o)

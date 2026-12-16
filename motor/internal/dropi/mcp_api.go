@@ -644,6 +644,63 @@ func (m *MCPAPI) Product(ctx context.Context, id string) (Product, error) {
 	return parseProductMCP(res.JSON(), id)
 }
 
+// FindProduct accepts only a unique exact name from the account's catalog.
+func (m *MCPAPI) FindProduct(ctx context.Context, name string) (Product, error) {
+	tools, err := m.C.Tools(ctx, false)
+	if err != nil {
+		return Product{}, m.note(err)
+	}
+	tool, ok := pickTool(tools, productSearchWant)
+	if !ok {
+		return Product{}, errors.New("el catálogo de Dropi no permite buscar por nombre")
+	}
+	args := map[string]any{}
+	addSearchText(tool, args, name)
+	if len(args) == 0 {
+		return Product{}, errors.New("la búsqueda de Dropi no acepta el nombre del producto")
+	}
+	props, _ := tool.Schema["properties"].(map[string]any)
+	for key := range requiredSet(tool.Schema) {
+		if _, exists := args[key]; exists {
+			continue
+		}
+		field, _ := props[key].(map[string]any)
+		if value, exists := field["default"]; exists {
+			args[key] = value
+			continue
+		}
+		return Product{}, fmt.Errorf("la búsqueda de Dropi requiere %s", key)
+	}
+	result, err := m.C.Call(ctx, tool.Name, args)
+	if err != nil {
+		return Product{}, m.note(err)
+	}
+	var payload any
+	if err := json.Unmarshal(result.JSON(), &payload); err != nil {
+		return Product{}, err
+	}
+	target := strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	var id string
+	for _, product := range productObjects(payload) {
+		catalogName := strings.Join(strings.Fields(strings.ToLower(str(product, "name", "nombre", "title", "titulo"))), " ")
+		if catalogName != target {
+			continue
+		}
+		found := idStr(product, "id", "product_id", "producto_id")
+		if found == "" {
+			continue
+		}
+		if id != "" && found != id {
+			return Product{}, errors.New("varios proveedores en Dropi tienen ese nombre")
+		}
+		id = found
+	}
+	if id == "" {
+		return Product{}, errors.New("Dropi no devolvió una coincidencia exacta")
+	}
+	return parseProductMCP(result.JSON(), id)
+}
+
 // buildArgsSearch fills a search/list tool so it looks for one product id.
 func buildArgsSearch(t Tool, id string) (map[string]any, []string) {
 	props, _ := t.Schema["properties"].(map[string]any)
@@ -700,6 +757,7 @@ func parseProductMCP(raw []byte, id string) (Product, error) {
 	p.Cost = num(obj, "sale_price", "supplier_price", "precio_proveedor", "costo", "cost", "cost_price", "precio_costo", "wholesale_price", "precio_mayorista")
 	p.SalePrice = num(obj, "suggested_price", "precio_sugerido", "sugested_price", "precio_sugerido_venta")
 	p.Stock = num(obj, "stock", "total_stock", "quantity", "existencias")
+	productEvidence(&p, obj)
 	if vs, ok := obj["variations"].([]any); ok {
 		p.Variations = len(vs)
 	}
@@ -712,6 +770,21 @@ func parseProductMCP(raw []byte, id string) (Product, error) {
 // findObjectByID walks a result and returns the object whose id is id (or the
 // only object when the answer is a single product).
 func findObjectByID(v any, id string) map[string]any {
+	for _, o := range productObjects(v) {
+		if idStr(o, "id", "product_id", "producto_id") == id {
+			return o
+		}
+	}
+	// A single-object answer without an explicit id.
+	if m, ok := v.(map[string]any); ok {
+		if o := firstObject(m); o != nil && asList(m) == nil && idStr(o, "id", "product_id", "producto_id") == "" {
+			return o
+		}
+	}
+	return nil
+}
+
+func productObjects(v any) []map[string]any {
 	var objs []map[string]any
 	var walk func(x any, depth int)
 	walk = func(x any, depth int) {
@@ -731,18 +804,7 @@ func findObjectByID(v any, id string) map[string]any {
 		}
 	}
 	walk(v, 0)
-	for _, o := range objs {
-		if idStr(o, "id", "product_id", "producto_id") == id {
-			return o
-		}
-	}
-	// A single-object answer without an explicit id.
-	if m, ok := v.(map[string]any); ok {
-		if o := firstObject(m); o != nil && asList(m) == nil {
-			return o
-		}
-	}
-	return nil
+	return objs
 }
 
 func orderTool(tools []Tool) (Tool, bool) {

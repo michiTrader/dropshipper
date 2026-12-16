@@ -8,44 +8,79 @@ function msgHTML(m, simulator) {
   const side = m.direction === 'in' ? 'in' : 'out';
   const who = SENDER_LABEL[m.sender] || '';
   let body = waFormat(m.body || '');
-  if (m.kind === 'image') {
+  const asset = /^producto:([\w-]+):(\d+)$/.exec(m.media_path || '');
+  const assetURL = asset ? `/api/materiales-producto/${encodeURIComponent(asset[1])}/${asset[2]}${S.token ? '?token=' + encodeURIComponent(S.token) : ''}` : '';
+  if (m.kind === 'video' && (assetURL || m.media_path)) {
+    body = `<video controls preload="none" playsinline style="max-width:100%" src="${esc(assetURL || mediaURL(m.media_path))}"></video>`;
+  } else if (assetURL && m.kind === 'image') {
+    body = `<img alt="Foto del producto" src="${esc(assetURL)}">`;
+  } else if (m.kind === 'image') {
     body = (m.media_path ? `<img src="${mediaURL(m.media_path)}" alt="imagen">` : '<i>Imagen</i>') + (m.body ? '<div>' + waFormat(m.body) + '</div>' : '');
   } else if (m.kind === 'audio') {
-    body = '<i>Nota de voz</i>';
+    body = m.media_path
+      ? `<audio controls preload="none" aria-label="Nota de voz" src="${esc(mediaURL(m.media_path))}"></audio>`
+      : '<i>Nota de voz</i>';
+    if (m.transcript) body += '<div>' + waFormat(m.transcript) + '</div>';
   } else if (m.kind !== 'text' && !m.body) {
     body = `<i>[${esc(m.kind)}]</i>`;
   }
-  const ticks = { enviado: 'enviado', delivered: 'entregado', read: 'leído', fallido: 'no se pudo enviar', failed: 'no entregado', simulado: '', sin_whatsapp: 'sin WhatsApp' }[m.status] ?? '';
+  const ticks = { enviado: 'enviado a WhatsApp', sent: 'enviado a WhatsApp', delivered: 'entregado', read: 'leído', fallido: 'no se pudo enviar', failed: 'no entregado', simulado: '', sin_whatsapp: 'sin WhatsApp' }[m.status] ?? '';
   const late = m.status === 'tardio' ? 'llegó tarde: la IA no lo respondió' : '';
   const meta = [simulator && m.sender === 'cliente' ? '' : who, fmtTime(m.created_at), side === 'out' ? ticks : late].filter(Boolean).join(' · ');
-  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}">${body}<span class="meta">${esc(meta)}</span></div>`;
+  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}" data-time="${Date.parse(m.created_at) || 0}">${body}<span class="meta">${esc(meta)}</span></div>`;
 }
 
+// IDs track arrival/pagination, timestamps track the actual WhatsApp order.
+// A recovered message belongs where the customer wrote it, not at the end.
+function insertChatMessages(body, messages) {
+  for (const m of messages) {
+    if (m.kind === 'context_reset' || $(`.msg[data-id="${m.id}"]`, body)) continue;
+    const time = Date.parse(m.created_at) || 0;
+    const next = [...body.querySelectorAll('.msg[data-id]')].find(el =>
+      Number(el.dataset.time) > time || (Number(el.dataset.time) === time && Number(el.dataset.id) > m.id));
+    if (next) next.insertAdjacentHTML('beforebegin', msgHTML(m, false));
+    else body.insertAdjacentHTML('beforeend', msgHTML(m, false));
+  }
+}
+
+let chatOpenRequest = 0;
 async function showChat(phone) {
+  const request = ++chatOpenRequest;
   const pane = $('#chatPane');
   $('.chat-layout').classList.add('has-chat');
   let data;
   try { data = await api('/api/contactos/' + encodeURIComponent(phone)); }
-  catch (err) { pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  catch (err) { if (request === chatOpenRequest && S.chatPhone === phone) pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
+  if (request !== chatOpenRequest || S.chatPhone !== phone) return;
   const c = data.contacto;
   const open = data.pedidos.find((o) => ['borrador', 'esperando_pago', 'por_aprobar'].includes(o.status)) || data.pedidos[0];
   pane.innerHTML = `
     <div class="chat-head">
       <button class="btn small icon" id="chatBack" title="Volver">${ic('back')}</button>
-      <div class="who"><b>${esc(contactName(c))}</b><div class="small muted">${c.simulated ? 'Chat de prueba' : '+' + esc(c.phone)} · ${esc(STAGE[c.stage] || c.stage)}${c.archived ? ' · archivada' : ''}</div></div>
+      <div id="chatProductIdentity">${chatProductAvatar(c)}</div>
+      <div class="who"><b>${esc(contactName(c))}</b><div class="chat-product-label" id="chatProductName">${esc(c.producto_contexto?.nombre || 'Producto por identificar')}</div><div class="small muted">${c.simulated ? 'Chat de prueba' : '+' + esc(c.phone)} · ${esc(STAGE[c.stage] || c.stage)}${c.archived ? ' · archivada' : ''}</div></div>
       ${open ? `<span class="row gap">${statusTag(open.status)} <span class="small">#${open.id} ${cop(open.total)}</span></span>` : ''}
       <button class="btn small" id="chatAudit">${ic('brain', 14)} Qué hizo la IA</button>
       <button class="btn small" id="chatArchive" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
+      <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
       ${c.ai_paused
         ? `<button class="btn small ok" id="chatResume">${ic('bot', 14)} Devolver a la IA</button>`
         : `<button class="btn small" id="chatTake">${ic('hand', 14)} Tomar el chat</button>`}
     </div>
     ${c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
     <div class="chat-body" id="chatBody"></div>
+    <button class="btn small hidden" id="chatOlder" type="button">Ver mensajes anteriores</button>
+    ${data.contexto_desde ? '<button class="btn small hidden" id="chatPrevious" type="button">Ver historial previo al reinicio</button>' : ''}
     <form class="chat-input" id="chatForm">
+      ${c.ai_paused ? '<button class="btn" type="button" id="chatAssist">Pedir borrador a Laia</button>' : ''}
+      <button class="btn small icon" type="button" id="chatAttach" aria-label="Adjuntar foto o video" title="Adjuntar foto o video">${ic('image', 17)}</button>
+      <input id="chatFile" type="file" accept="image/jpeg,image/png,video/mp4" hidden>
       <textarea id="chatText" rows="1" placeholder="${c.ai_paused ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
       <button class="btn primary" type="submit">Enviar</button>
-    </form>`;
+    </form>
+    <div class="chat-drop-hint" aria-hidden="true">Suelta una foto o video para adjuntarlo</div>`;
+  bindChatAttachments(pane, phone, contactName(c));
+  $('#chatProductIdentity').dataset.product = JSON.stringify(c.producto_contexto || null);
   $('#chatBack').onclick = () => { S.chatPhone = null; $('.chat-layout').classList.remove('has-chat'); pane.innerHTML = '<div class="empty">Selecciona una conversación</div>'; loadContacts(); };
   const setPaused = async (paused) => {
     try {
@@ -60,6 +95,19 @@ async function showChat(phone) {
   const t = $('#chatTake'); if (t) t.onclick = () => setPaused(true);
   ['#chatResume', '#chatResume2'].forEach((id) => { const b = $(id); if (b) b.onclick = () => setPaused(false); });
   $('#chatAudit').onclick = () => showAudit(phone);
+  const reset = $('#chatReset');
+  reset.onclick = () => {
+    if (!confirm('¿Vaciar el contexto de este chat? Laia empezará desde cero con el siguiente mensaje. El historial y los pedidos se conservan.')) return;
+    return busy(reset, async () => {
+      try {
+        await post(`/api/contactos/${encodeURIComponent(phone)}/reiniciar-contexto`, {confirmar: true});
+        toast('Contexto reiniciado. El historial sigue guardado.');
+        if (S.chatPhone === phone) await showChat(phone);
+      } catch (err) { toast(err.message, true); }
+    });
+  };
+  const assist = $('#chatAssist');
+  if (assist) assist.onclick = () => openChatDraft(phone).catch(err => toast(err.message, true));
   $('#chatArchive').onclick = async () => {
     const archivar = !c.archived;
     try {
@@ -79,26 +127,161 @@ async function showChat(phone) {
     try { await post(`/api/contactos/${encodeURIComponent(phone)}/enviar`, { text }); if (!c.ai_paused) showChat(phone); else loadChatMessages(); }
     catch (err) { toast(err.message, true); ta.value = text; }
   };
-  S.chatLastId = 0;
+  const cutoff = data.contexto_desde || 0;
+  S.chatLastId = cutoff;
   $('#chatBody').innerHTML = '';
-  await loadChatMessages();
+  const body = $('#chatBody'), older = $('#chatOlder'), previous = $('#chatPrevious');
+  body.dataset.phone = phone;
+  body.dataset.loadingHistory = '1';
+  let before = 0;
+  let after = cutoff;
+  const loadOlder = async () => {
+    older.disabled = true;
+    try {
+      const page = await api(`/api/contactos/${encodeURIComponent(phone)}/mensajes?antes=${before}&after=${after}`);
+      if (!body.isConnected || S.chatPhone !== phone) return;
+      const height = body.scrollHeight;
+      insertChatMessages(body, page);
+      if (page.length) {
+        before = page[0].id;
+        S.chatLastId = Math.max(S.chatLastId, page.at(-1).id);
+      }
+      body.scrollTop += body.scrollHeight - height;
+      older.classList.toggle('hidden', page.length < 100);
+      if (previous && after > 0) previous.classList.toggle('hidden', page.length >= 100);
+    } finally { older.disabled = false; }
+  };
+  older.onclick = () => loadOlder().catch(e => toast(e.message,true));
+  if (previous) previous.onclick = async () => {
+    previous.disabled = true;
+    try {
+      before = cutoff;
+      after = 0;
+      await loadOlder();
+      previous.remove();
+    } catch (err) { toast(err.message, true); previous.disabled = false; }
+  };
+  try { await loadOlder(); } finally { delete body.dataset.loadingHistory; }
+  if (S.chatPhone === phone && body.isConnected) await loadChatMessages();
   post(`/api/contactos/${encodeURIComponent(phone)}/leido`).then(() => loadContacts()).catch(() => {});
+}
+
+function bindChatAttachments(pane, phone, name) {
+  const pick = $('#chatFile', pane);
+  $('#chatAttach', pane).onclick = () => pick.click();
+  pick.onchange = () => {
+    previewChatAttachment(phone, name, pick.files[0]);
+    pick.value = '';
+  };
+  pane.classList.remove('chat-dropping');
+  pane.ondragover = (event) => {
+    if (S.chatPhone !== phone || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    pane.classList.add('chat-dropping');
+  };
+  pane.ondragleave = (event) => {
+    if (!pane.contains(event.relatedTarget)) pane.classList.remove('chat-dropping');
+  };
+  pane.ondrop = (event) => {
+    pane.classList.remove('chat-dropping');
+    if (S.chatPhone !== phone || !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    const files = event.dataTransfer.files;
+    if (files.length > 1) return toast('Adjunta un archivo a la vez.', true);
+    previewChatAttachment(phone, name, files[0]);
+  };
+}
+
+function previewChatAttachment(phone, name, file) {
+  if (!file || S.chatPhone !== phone) return;
+  const video = file.type === 'video/mp4' || /\.mp4$/i.test(file.name);
+  const image = ['image/jpeg', 'image/png'].includes(file.type) || /\.(jpe?g|png)$/i.test(file.name);
+  if ((!video && !image) || file.size > (video ? 16_000_000 : 5_000_000)) {
+    return toast('Elige una foto JPEG o PNG de hasta 5 MB, o un MP4 de hasta 16 MB.', true);
+  }
+  const src = URL.createObjectURL(file);
+  openModal(`<h3>Adjuntar a ${esc(name)}</h3>
+    <p class="small muted">${esc(file.name)}. Al enviar, tomas el chat y Sofía queda en pausa.</p>
+    ${video ? `<video class="chat-attachment-preview" controls playsinline src="${esc(src)}" data-preview-src="${esc(src)}"></video>` : `<img class="chat-attachment-preview" alt="Vista previa de la foto" src="${esc(src)}" data-preview-src="${esc(src)}">`}
+    <div class="actions"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="chatAttachmentSend">Enviar archivo</button></div>`);
+  const send = $('#chatAttachmentSend');
+  send.onclick = () => busy(send, async () => {
+    if (S.chatPhone !== phone) { closeModal(); return; }
+    const data = new FormData();
+    data.append('archivo', file);
+    try {
+      await api(`/api/contactos/${encodeURIComponent(phone)}/adjuntos`, {method: 'POST', body: data});
+      if (send.isConnected) closeModal();
+      if (S.chatPhone === phone) await showChat(phone);
+    } catch (err) { toast(err.message, true); }
+  });
 }
 
 async function loadChatMessages() {
   const phone = S.chatPhone;
   const body = $('#chatBody');
-  if (!phone || !body) return;
+  if (!phone || !body || body.dataset.phone !== phone || body.dataset.loadingHistory) return;
+  if (body.dataset.loadingMessages) { body.dataset.reloadMessages = '1'; return; }
+  body.dataset.loadingMessages = '1';
+  try {
   const msgs = await api(`/api/contactos/${encodeURIComponent(phone)}/mensajes?after=${S.chatLastId}`);
-  if (phone !== S.chatPhone) return;
+  if (phone !== S.chatPhone || !body.isConnected) return;
   const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 120;
   $('.typing', body)?.remove();
+  insertChatMessages(body, msgs);
   for (const m of msgs) {
-    if (!$(`.msg[data-id="${m.id}"]`, body)) body.insertAdjacentHTML('beforeend', msgHTML(m, false));
     S.chatLastId = Math.max(S.chatLastId, m.id);
   }
   if (S.typing[phone]) body.insertAdjacentHTML('beforeend', '<div class="typing">La IA está escribiendo…</div>');
   if (nearBottom || msgs.length) body.scrollTop = body.scrollHeight;
+  if (msgs.length >= 1000) body.dataset.reloadMessages = '1';
+  } finally {
+    delete body.dataset.loadingMessages;
+    if (body.dataset.reloadMessages && body.isConnected && S.chatPhone === phone) {
+      delete body.dataset.reloadMessages;
+      setTimeout(() => loadChatMessages().catch(() => {}), 0);
+    }
+  }
+}
+
+async function openChatDraft(phone) {
+  const path = `/api/contactos/${encodeURIComponent(phone)}/borrador-laia`;
+  const initial = await api(path);
+  if (S.chatPhone !== phone) return;
+  openModal(`<h3>Manual asistido con Laia</h3>
+    <label class="field"><span>¿Qué quieres decirle?</span><textarea id="draftInstruction" rows="2" maxlength="2000" placeholder="Respóndele que también tengo otros productos"></textarea></label>
+    <div class="form-actions"><button class="btn" type="button" id="draftGenerate">Preparar borrador</button></div>
+    <label class="field"><span>Mensaje para revisar</span><textarea id="draftText" rows="5" maxlength="4000" style="width:100%"></textarea></label>
+    <p class="small muted" id="draftStatus" role="status"></p>
+    <div class="form-actions"><button class="btn" data-close>Cerrar</button><button class="btn primary" type="button" id="draftSend">Aceptar y enviar</button></div>`, true);
+  const instruction = $('#draftInstruction'), field = $('#draftText'), status = $('#draftStatus');
+  const generate = $('#draftGenerate'), send = $('#draftSend');
+  let draft;
+  const display = (result) => {
+    draft = result.borrador;
+    const review = draft && ['enviando', 'revisar'].includes(draft.estado);
+    const editable = draft?.estado === 'borrador';
+    field.value = editable ? draft.texto : '';
+    send.disabled = !editable || !!result.desactualizado;
+    status.textContent = review ? 'Revisa el historial antes de intentar otro envío.'
+      : result.desactualizado && editable ? 'Cambió el chat. Prepara otro borrador para revisar el contexto.' : '';
+  };
+  display(initial);
+  generate.onclick = () => busy(generate, async () => {
+    try { display(await post(path, { instruccion: instruction.value })); }
+    catch (err) { toast(err.message, true); }
+  });
+  send.onclick = async () => {
+    if (!draft || !field.value.trim()) return;
+    send.disabled = true;
+    try {
+      await post(`${path}/enviar`, { id: draft.id, texto: field.value });
+      draft = null;
+      closeModal();
+      if (S.chatPhone === phone) await loadChatMessages();
+    } catch (err) { status.textContent = err.message; }
+  };
 }
 
 async function showAudit(phone) {
