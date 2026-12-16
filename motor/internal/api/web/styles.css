@@ -759,3 +759,12 @@ html.offline .btn.primary:not([data-online-ok]), html.offline .btn.ok:not([data-
 @media print { .sidebar, .appbar, .assistant-toggle { display: none !important; } body { overflow: visible; } }
 
 .nav-sheet .nav-group { display: block; }
+
+/* cabeceras de bloque (Conexiones, Ajustes): en pantallas estrechas el botón baja a su propia fila */
+@media (max-width: 900px) {
+  .card-head { flex-wrap: wrap; }
+  .card-head > .spacer { display: none; }
+  .card-head > .btn { flex: 1 1 100%; justify-content: center; }
+  .prov { flex-wrap: wrap; }
+  .prov .info { flex: 1 1 calc(100% - 60px); }
+}
