@@ -22,6 +22,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/llm"
 	"github.com/michiTrader/dropshipper/motor/internal/payments"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
+	"github.com/michiTrader/dropshipper/motor/internal/store"
 	"github.com/michiTrader/dropshipper/motor/internal/whatsapp"
 )
 
@@ -32,6 +33,7 @@ Uso:  motor [-dir CARPETA] [comando]
 
   (sin comando)            enciende el Motor (igual que "motor servir")
   estado                   que esta conectado y que falta
+  respaldo                 copia SQLite consistente y archivos de chats
 
   ia                       proveedores de IA (cualquier API compatible con OpenAI)
     ia listar | presets
@@ -101,6 +103,24 @@ func runCLI(dir string, args []string, out io.Writer) error {
 	switch args[0] {
 	case "ayuda", "help", "-h", "--help":
 		fmt.Fprint(out, helpText)
+		return nil
+	case "respaldo":
+		if len(args) != 1 {
+			return errUsage
+		}
+		cfg, err := config.Load(dir)
+		if err != nil {
+			return err
+		}
+		path, err := store.BackupData(context.Background(), cfg.DataDir)
+		if errors.Is(err, store.ErrNoBackupSource) {
+			fmt.Fprintln(out, "Todavía no hay una base que respaldar.")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, path)
 		return nil
 	}
 	a, err := openApp(dir)
@@ -1096,10 +1116,16 @@ func (c *cli) productos(args []string) error {
 		c.applied("Producto " + catalog.NormalizeSKU(sku) + " borrado.")
 		return nil
 	case "importar":
-		if len(rest) != 1 {
-			return errors.New("uso: motor productos importar ARCHIVO.yaml")
+		fs := flag.NewFlagSet("importar", flag.ContinueOnError)
+		inactive := fs.Bool("inactivo", false, "importa un producto nuevo sin activarlo")
+		pos, err := parse(fs, rest)
+		if err != nil {
+			return err
 		}
-		raw, err := os.ReadFile(rest[0])
+		if len(pos) != 1 {
+			return errors.New("uso: motor productos importar ARCHIVO.yaml [--inactivo]")
+		}
+		raw, err := os.ReadFile(pos[0])
 		if err != nil {
 			return err
 		}
@@ -1108,7 +1134,15 @@ func (c *cli) productos(args []string) error {
 			return err
 		}
 		if old, ok := c.cat.Get(p.SKU); ok {
+			if *inactive {
+				return fmt.Errorf("ya existe el producto %s; abre su ficha para editarlo", p.SKU)
+			}
 			p.Active = old.Active
+		} else if *inactive {
+			if len(c.cat.List()) == 0 {
+				return errors.New("el catálogo necesita un primer producto activo")
+			}
+			p.Active = false
 		}
 		saved, err := c.cat.Save(c.ctx, p)
 		if err != nil {

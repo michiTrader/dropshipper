@@ -51,19 +51,20 @@ var ErrNotConnected = errors.New("WhatsApp Web no está conectado: abre Conexion
 
 const (
 	maxMediaBytes = 25 << 20
-	maxAge        = 6 * time.Hour // older messages are not answered after a long outage
+	maxAge        = 6 * time.Hour // older messages remain available for manual review
 	recentKeep    = 500
 )
 
 // Message is one customer message received over WhatsApp Web.
 type Message struct {
-	Phone     string
-	Name      string
-	Kind      string // text, image, audio, video, document, sticker, location
-	Text      string
-	MediaPath string // file name inside the media directory
-	WAID      string
-	At        time.Time
+	Phone      string
+	Name       string
+	Kind       string // text, image, audio, video, document, sticker, location
+	Text       string
+	MediaPath  string // file name inside the media directory
+	WAID       string
+	At         time.Time
+	ReviewOnly bool
 }
 
 // Info is the connection status for the panel.
@@ -480,8 +481,7 @@ func (m *Manager) onEvent(cli *whatsmeow.Client, evt any) {
 	case *events.Message:
 		select {
 		case m.inbox <- v:
-		default:
-			m.log.Printf("WhatsApp Web: demasiados mensajes en cola, se descarta uno")
+		case <-m.done:
 		}
 		return
 	case *events.Receipt:
@@ -571,9 +571,6 @@ func (m *Manager) handle(ctx context.Context, evt *events.Message) {
 	if info.IsFromMe || info.IsGroup || !isCustomerChat(info.Chat) || evt.IsEdit {
 		return
 	}
-	if !info.Timestamp.IsZero() && time.Since(info.Timestamp) > maxAge {
-		return
-	}
 	c, ok := extract(evt.Message)
 	if !ok {
 		return
@@ -604,7 +601,8 @@ func (m *Manager) handle(ctx context.Context, evt *events.Message) {
 		return
 	}
 
-	msg := Message{Phone: phone, Name: info.PushName, Kind: c.Kind, Text: c.Text, WAID: info.ID, At: info.Timestamp}
+	msg := Message{Phone: phone, Name: info.PushName, Kind: c.Kind, Text: c.Text, WAID: info.ID, At: info.Timestamp,
+		ReviewOnly: !info.Timestamp.IsZero() && time.Since(info.Timestamp) > maxAge}
 	if c.Media != nil && c.Size <= maxMediaBytes && (c.Kind == "image" || c.Kind == "document" || c.Kind == "audio") {
 		if name, err := m.saveMedia(ctx, cli, c, info.ID); err != nil {
 			m.log.Printf("WhatsApp Web: descargar archivo de %s: %v", phone, err)

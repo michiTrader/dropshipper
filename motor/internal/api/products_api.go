@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
+	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 )
@@ -15,12 +18,54 @@ func (s *Server) productRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/productos", s.listProducts)
 	api.HandleFunc("POST /api/productos", s.createProduct)
 	api.HandleFunc("POST /api/productos/calcular", s.calcProduct)
+	api.HandleFunc("POST /api/productos/completar-ficha", s.previewProductFill)
+	api.HandleFunc("GET /api/productos/dropi/{id}", s.previewDropiProduct)
 	api.HandleFunc("GET /api/productos/{sku}", s.getProduct)
 	api.HandleFunc("PUT /api/productos/{sku}", s.updateProduct)
 	api.HandleFunc("DELETE /api/productos/{sku}", s.deleteProduct)
 	api.HandleFunc("POST /api/productos/{sku}/activar", s.activateProduct)
 	api.HandleFunc("GET /api/guia-ventas", s.getPlaybook)
 	api.HandleFunc("PUT /api/guia-ventas", s.putPlaybook)
+}
+
+func (s *Server) previewDropiProduct(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	if err != nil || n == 0 {
+		writeErr(w, errors.New("escribe el ID numérico que aparece en la ficha de Dropi"))
+		return
+	}
+	id := strconv.FormatUint(n, 10)
+	for _, p := range s.Catalog.List() {
+		if strings.TrimSpace(p.DropiProductID) == id {
+			writeJSON(w, http.StatusOK, map[string]string{"sku_existente": p.SKU})
+			return
+		}
+	}
+	if s.Hub == nil {
+		writeErr(w, errors.New("Dropi no está disponible"))
+		return
+	}
+	client := s.Hub.Dropi()
+	if client == nil {
+		writeErr(w, errors.New("conecta Dropi en Conexiones para traer el producto"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), hub.TestTimeout)
+	defer cancel()
+	p, err := s.Hub.DropiProductWithDetails(ctx, id)
+	if err != nil {
+		writeErr(w, errors.New(dropiAdvice(err)))
+		return
+	}
+	sku := catalog.NormalizeSKU(p.SKU)
+	_, exists := s.Catalog.Get(sku)
+	if sku == "" || strings.ContainsAny(sku, " /\\?#%") || exists {
+		sku = "DROPI-" + id
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": id, "sku": sku, "nombre": p.Name, "costo": p.Cost, "precio_sugerido": p.SalePrice,
+		"ficha_proveedor_dropi": catalog.CleanSupplierDetails(p.Details),
+	})
 }
 
 // offerEco is the economics of one offer under the current assumptions.
@@ -39,10 +84,11 @@ func (s *Server) economics(p catalog.Product) []offerEco {
 	f := s.Settings.Get().Negocio.Finanzas
 	out := []offerEco{}
 	for _, o := range p.Offers {
-		units := o.Units
-		if units <= 0 {
-			units = 1
+		o, ok := o.AtQuantity(o.Units)
+		if !ok {
+			continue
 		}
+		units := o.Units
 		cod := rules.Profit(rules.ProfitInput{Price: o.Price, UnitCost: p.UnitCost, Units: units, Freight: p.Freight, ReturnRate: f.TasaDevolucion})
 		adv, _ := rules.Advance(s.Zones.PolicyFor(rules.RiskFar), o.Price)
 		partial := rules.Profit(rules.ProfitInput{Price: o.Price, UnitCost: p.UnitCost, Units: units, Freight: p.Freight,
@@ -168,7 +214,7 @@ func cleanProduct(p *catalog.Product) {
 	offers := []catalog.Offer{}
 	for _, o := range p.Offers {
 		o.ID, o.Label = strings.TrimSpace(o.ID), strings.TrimSpace(o.Label)
-		if o.ID == "" && o.Label == "" && o.Price == 0 {
+		if o.ID == "" && o.Label == "" && o.Price == 0 && o.UnitPrice == 0 {
 			continue
 		}
 		if o.Label == "" {
@@ -198,13 +244,17 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errors.New("ya existe un producto con ese código (SKU); elige otro"))
 		return
 	}
+	var notice string
+	if p.DropiProductID != "" || p.DropiDetails != "" {
+		notice = s.fillProduct(r.Context(), &p, "")
+	}
 	saved, err := s.Catalog.Save(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	s.Engine.Events.Publish(convo.Event{Type: "producto"})
-	writeJSON(w, 200, map[string]any{"ok": true, "sku": saved.SKU})
+	writeJSON(w, 200, map[string]any{"ok": true, "sku": saved.SKU, "aviso_ficha": notice})
 }
 
 func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) {
@@ -214,14 +264,24 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, store.ErrNotFound)
 		return
 	}
-	var p catalog.Product
-	if err := readJSON(r, &p); err != nil {
+	var in struct {
+		catalog.Product
+		SupplierDetails *string `json:"ficha_proveedor_dropi"`
+	}
+	if err := readJSON(r, &in); err != nil {
 		writeErr(w, errors.New("los datos del producto no son válidos"))
 		return
 	}
+	p := in.Product
 	cleanProduct(&p)
 	p.SKU = old.SKU // the code identifies the product; it cannot change
 	p.Active = old.Active
+	sameID := strings.TrimSpace(p.DropiProductID) == strings.TrimSpace(old.DropiProductID)
+	if in.SupplierDetails != nil && (sameID || *in.SupplierDetails != old.DropiDetails) {
+		p.DropiDetails = *in.SupplierDetails
+	} else if sameID {
+		p.DropiDetails = old.DropiDetails
+	}
 	// A freight typed by hand is an estimate again; the sync marks it real.
 	p.FreightConfirmed = old.FreightConfirmed && p.Freight == old.Freight
 	p.DropiSyncedAt = old.DropiSyncedAt
@@ -232,7 +292,7 @@ func (s *Server) updateProduct(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"ok": true}
 	// With a Dropi ID the real cost and freight are copied automatically.
 	if id := strings.TrimSpace(p.DropiProductID); id != "" && s.Hub != nil && s.Hub.Dropi() != nil &&
-		(id != strings.TrimSpace(old.DropiProductID) || !p.CostConfirmed || !p.FreightConfirmed) {
+		(id != strings.TrimSpace(old.DropiProductID) || p.DropiDetails == "" || !p.CostConfirmed || !p.FreightConfirmed) {
 		if res, err := s.SyncProduct(r.Context(), p.SKU); err != nil {
 			out["dropi_aviso"] = err.Error()
 		} else {
@@ -277,7 +337,7 @@ func (s *Server) calcProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	offers := []catalog.Offer{}
 	for _, o := range p.Offers {
-		if o.Price > 0 && o.Units > 0 {
+		if _, ok := o.AtQuantity(o.Units); ok {
 			offers = append(offers, o)
 		}
 	}

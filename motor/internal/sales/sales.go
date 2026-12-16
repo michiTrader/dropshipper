@@ -4,7 +4,7 @@
 //
 // The AI never decides money: it reports what the customer said, and this
 // package validates the data, applies the zone rule, computes the advance and
-// the expected profit, and moves the order. The owner approves.
+// the expected profit, and applies the owner's approval rules.
 package sales
 
 import (
@@ -19,6 +19,7 @@ import (
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/config"
+	"github.com/michiTrader/dropshipper/motor/internal/dropi"
 	"github.com/michiTrader/dropshipper/motor/internal/geo"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/shipping"
@@ -49,9 +50,19 @@ type Service struct {
 	// Shipping picks the carrier and freight per order (Dropi quote when
 	// connected, product estimate otherwise). Optional.
 	Shipping *shipping.Service
+	Dropi    func() dropi.API
 	Now      func() time.Time
+	// AfterAutoApproval can hand an automatically approved order off to dispatch.
+	AfterAutoApproval func(context.Context, store.Order) store.Order
 
-	mu sync.Mutex // serialises state changes (webhook vs. owner vs. agent)
+	mu         sync.Mutex // serialises state changes (webhook vs. owner vs. agent)
+	dispatchMu sync.Mutex // serialises creating a Dropi order with cancellation
+}
+
+// LockDispatch prevents a cancellation from racing the Dropi handoff.
+func (s *Service) LockDispatch() func() {
+	s.dispatchMu.Lock()
+	return s.dispatchMu.Unlock
 }
 
 // neg returns the current business configuration (hot-reloadable).
@@ -65,6 +76,8 @@ func (s *Service) neg() config.Negocio {
 // DraftInput is what the seller agent learned from the chat. Empty fields
 // keep the value already stored.
 type DraftInput struct {
+	OrderID      int64  `json:"pedido_id,omitempty"`
+	Quantity     int    `json:"cantidad,omitempty"`
 	ProductSKU   string `json:"producto_sku"`
 	OfferID      string `json:"oferta_id"`
 	Name         string `json:"nombre_completo"`
@@ -107,6 +120,14 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	defer s.mu.Unlock()
 
 	o, err := s.Store.OpenOrderFor(ctx, phone)
+	if in.OrderID != 0 {
+		o, err = s.Store.GetOrder(ctx, in.OrderID)
+		if err != nil || o.Phone != phone || (o.Status != store.OrderDraft && o.Status != store.OrderAwaitPayment && o.Status != store.OrderPendingApprove) {
+			return DraftResult{}, errors.New("ese pedido no está abierto para este cliente")
+		}
+	} else if in.NewOrder && err == nil && o.Status != store.OrderDraft {
+		err = store.ErrNotFound
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		// A customer who already has an order on its way and says "sí" again
 		// is almost always asking about THAT order: never open a second one
@@ -154,10 +175,28 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 		}
 	}
 	if v := strings.TrimSpace(in.OfferID); v != "" {
-		if offer, ok := product.Offer(v); ok {
+		if offer, ok := product.Offer(v); ok && !offer.Minimum {
 			o.OfferID, o.OfferLabel, o.Units, o.Total = offer.ID, offer.Label, offer.Units, offer.Price
 		} else {
 			warnings = append(warnings, fmt.Sprintf("oferta_id %q no existe; usa una de las ofertas del catálogo", v))
+		}
+	}
+	if in.Quantity != 0 {
+		if in.Quantity < 1 || o.Status != store.OrderDraft {
+			return DraftResult{}, errors.New("indica una cantidad positiva para un borrador")
+		}
+		total, err := s.VolumeQuote(ctx, phone, product.SKU, in.Quantity, o.ID)
+		if err != nil {
+			return DraftResult{}, err
+		}
+		o.Units, o.Total, o.OfferID, o.OfferLabel = in.Quantity, total, volumeOffer, fmt.Sprintf("%d unidades", in.Quantity)
+	}
+	var concession store.ChatDiscount
+	if o.Status == store.OrderDraft && o.Total > 0 && o.Units > 0 {
+		var priceErr error
+		o.Total, concession, priceErr = s.discountedPrice(ctx, phone, o.ProductSKU, o.Units, o.ID, o.Total)
+		if priceErr != nil {
+			return DraftResult{}, priceErr
 		}
 	}
 	set := func(dst *string, v string) {
@@ -227,6 +266,11 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	if err != nil {
 		return DraftResult{}, err
 	}
+	if concession.SKU != "" && concession.OrderID == 0 {
+		if err := s.Store.BindChatDiscount(ctx, phone, concession, o.ID); err != nil {
+			return DraftResult{}, err
+		}
+	}
 	missing := Missing(o)
 	res := DraftResult{
 		OrderID: o.ID, Status: o.Status, Missing: missing, Warnings: warnings,
@@ -235,7 +279,7 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	}
 	switch {
 	case len(missing) > 0:
-		res.Instruction = "Pide al cliente SOLO lo que falta: " + strings.Join(missing, ", ") + "."
+		res.Instruction = "Pide al cliente SOLO lo que falta, de forma gradual, después de su aceptación de compra. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. Faltan: " + strings.Join(missing, ", ") + "."
 	case len(warnings) > 0:
 		res.Instruction = "Aclara con el cliente las advertencias antes de confirmar."
 	default:
@@ -263,7 +307,7 @@ func (in DraftInput) changesOrder(o store.Order) bool {
 		newV = strings.TrimSpace(newV)
 		return newV != "" && !strings.EqualFold(newV, old)
 	}
-	return ch(in.OfferID, o.OfferID) || ch(in.ProductSKU, o.ProductSKU) || ch(in.Department, o.Department) || ch(in.City, o.City) ||
+	return (in.Quantity != 0 && in.Quantity != o.Units) || ch(in.OfferID, o.OfferID) || ch(in.ProductSKU, o.ProductSKU) || ch(in.Department, o.Department) || ch(in.City, o.City) ||
 		ch(in.Address, o.Address) || ch(in.Neighborhood, o.Neighborhood) || ch(titleCase(in.Name), o.CustomerName) ||
 		ch(in.Email, o.Email)
 }
@@ -496,8 +540,28 @@ var ErrNotReady = errors.New("pedido incompleto")
 // Confirm records the customer's explicit confirmation. COD orders go to the
 // owner's approval queue; advance orders wait for payment first.
 func (s *Service) Confirm(ctx context.Context, phone string) (ConfirmResult, error) {
+	return s.ConfirmOrder(ctx, phone, 0)
+}
+
+func (s *Service) ConfirmOrder(ctx context.Context, phone string, id int64) (ConfirmResult, error) {
 	s.mu.Lock()
+	if id == 0 {
+		drafts, err := s.Store.DraftCount(ctx, phone)
+		if err != nil || drafts > 1 {
+			s.mu.Unlock()
+			if err != nil {
+				return ConfirmResult{}, err
+			}
+			return ConfirmResult{}, errors.New("identifica cuál de los borradores confirmó el cliente")
+		}
+	}
 	o, err := s.Store.OpenOrderFor(ctx, phone)
+	if id != 0 {
+		o, err = s.Store.GetOrder(ctx, id)
+		if err == nil && o.Phone != phone {
+			err = store.ErrNotFound
+		}
+	}
 	if err != nil {
 		s.mu.Unlock()
 		return ConfirmResult{}, fmt.Errorf("no hay un pedido abierto para confirmar; primero registra los datos con guardar_datos_pedido")
@@ -514,6 +578,10 @@ func (s *Service) Confirm(ctx context.Context, phone string) (ConfirmResult, err
 		s.mu.Unlock()
 		return ConfirmResult{OrderID: o.ID, Status: o.Status,
 			Instruction: "Este pedido ya estaba confirmado (estado " + o.Status + "). No lo confirmes de nuevo; responde lo que el cliente pregunte."}, nil
+	}
+	if err := s.VerifyVolumeOrder(ctx, o); err != nil {
+		s.mu.Unlock()
+		return ConfirmResult{}, err
 	}
 	t := s.now()
 	o.ConfirmedAt = &t
@@ -533,7 +601,8 @@ func (s *Service) Confirm(ctx context.Context, phone string) (ConfirmResult, err
 		_ = s.Store.SetStage(ctx, phone, "esperando_pago")
 	} else {
 		o.Status = store.OrderPendingApprove
-		res.Instruction = "Pedido confirmado y enviado a despacho. Agradece, dile que le avisaremos por aquí cuando salga con la guía y el tiempo estimado de entrega, y que tenga el dinero listo si es contraentrega. No prometas una fecha exacta."
+		s.scheduleApproval(&o, t)
+		res.Instruction = "El cliente confirmó su pedido y sigue pendiente de aprobación. Agradece y avisa que le compartiremos la guía cuando salga. No prometas una fecha exacta."
 		_ = s.Store.SetStage(ctx, phone, "cerrado")
 	}
 	o, err = s.Store.SaveOrder(ctx, o)
@@ -544,7 +613,13 @@ func (s *Service) Confirm(ctx context.Context, phone string) (ConfirmResult, err
 	res.Status = o.Status
 	s.Store.Audit(ctx, phone, "sistema", "pedido_confirmado", fmt.Sprintf("pedido %d -> %s", o.ID, o.Status))
 	if o.Status == store.OrderPendingApprove {
-		s.onReadyForApproval(ctx, o)
+		o = s.onReadyForApproval(ctx, o)
+		res.Status = o.Status
+		if o.ApprovedAt != nil {
+			res.Instruction = "El pedido ya fue aprobado. Agradece sin repetir la confirmación. No inventes una guía ni prometas una fecha exacta."
+		} else if o.AutoApprovalSince != nil {
+			res.Instruction = "Confirma que registraste el pedido y que el cliente puede avisar por aquí si necesita cancelarlo antes de que pase a preparación. No digas que ya salió."
+		}
 	}
 	return res, nil
 }
@@ -640,6 +715,7 @@ func (s *Service) ConfirmPayment(ctx context.Context, orderID int64, by string) 
 	o.PaymentStatus = store.PayConfirmed
 	if o.ConfirmedAt != nil {
 		o.Status = store.OrderPendingApprove
+		s.scheduleApproval(&o, s.now())
 	}
 	o, err = s.Store.SaveOrder(ctx, o)
 	s.mu.Unlock()
@@ -649,9 +725,9 @@ func (s *Service) ConfirmPayment(ctx context.Context, orderID int64, by string) 
 	_ = s.Store.ResolvePhoneAlerts(ctx, o.Phone, store.AlertPaymentProof)
 	s.Store.Audit(ctx, o.Phone, by, "pago_confirmado", fmt.Sprintf("pedido %d anticipo %d", o.ID, o.AdvanceAmount))
 	_ = s.Store.SetStage(ctx, o.Phone, "cerrado")
-	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("¡Recibimos tu pago de $%s! 🙌 Tu pedido ya pasa a despacho y te avisamos por aquí cuando salga con la guía 📦", catalog.FormatCOP(o.AdvanceAmount)))
+	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("Recibimos tu pago de $%s. Te avisamos por aquí cuando el pedido salga con la guía.", catalog.FormatCOP(o.AdvanceAmount)))
 	if o.Status == store.OrderPendingApprove {
-		s.onReadyForApproval(ctx, o)
+		o = s.onReadyForApproval(ctx, o)
 	}
 	return o, nil
 }
@@ -675,21 +751,32 @@ func (s *Service) RejectPayment(ctx context.Context, orderID int64, by string) (
 	return o, err
 }
 
-func (s *Service) onReadyForApproval(ctx context.Context, o store.Order) {
-	if ok, why := s.canAutoApprove(o); ok {
-		if _, err := s.Approve(ctx, o.ID, "ia-auto"); err == nil {
-			return
+func (s *Service) scheduleApproval(o *store.Order, now time.Time) {
+	o.AutoApprovalSince = nil
+	if ok, _ := s.canAutoApprove(*o, s.neg().Autonomia); ok {
+		o.AutoApprovalSince = &now
+	}
+}
+
+func (s *Service) onReadyForApproval(ctx context.Context, o store.Order) store.Order {
+	if o.AutoApprovalSince != nil {
+		if s.neg().Autonomia.AutoEsperaMinutos == 0 {
+			if approved, err := s.autoApprove(ctx, o.ID); err == nil {
+				return approved
+			}
 		}
-	} else if why != "" {
+	} else if _, why := s.canAutoApprove(o, s.neg().Autonomia); why != "" {
 		s.Store.Audit(ctx, o.Phone, "sistema", "sin_auto_aprobacion", why)
 	}
 	_, _ = s.Store.AddAlert(ctx, store.Alert{Phone: o.Phone, OrderID: o.ID, Kind: store.AlertApproval,
 		Message: fmt.Sprintf("Pedido #%d listo para aprobar: %s, %s ($%s, %s).", o.ID, o.CustomerName, o.City, catalog.FormatCOP(o.Total), o.PaymentPolicy)})
-	s.notifyOwner(ctx, fmt.Sprintf("Nuevo pedido por aprobar #%d: %s · %s · $%s · %s", o.ID, o.CustomerName, o.City, catalog.FormatCOP(o.Total), o.PaymentPolicy))
+	if o.AutoApprovalSince == nil {
+		s.notifyOwner(ctx, fmt.Sprintf("Nuevo pedido por aprobar #%d: %s · %s · $%s · %s", o.ID, o.CustomerName, o.City, catalog.FormatCOP(o.Total), o.PaymentPolicy))
+	}
+	return o
 }
 
-func (s *Service) canAutoApprove(o store.Order) (bool, string) {
-	a := s.neg().Autonomia
+func (s *Service) canAutoApprove(o store.Order, a config.Autonomia) (bool, string) {
 	if !a.AutoAprobarPedidos {
 		return false, ""
 	}
@@ -708,6 +795,32 @@ func (s *Service) canAutoApprove(o store.Order) (bool, string) {
 	return true, ""
 }
 
+func (s *Service) autoApprove(ctx context.Context, id int64) (store.Order, error) {
+	o, err := s.Approve(ctx, id, "ia-auto")
+	if err == nil && s.AfterAutoApproval != nil {
+		o = s.AfterAutoApproval(ctx, o)
+	}
+	return o, err
+}
+
+// ProcessAutoApprovals resumes eligible orders from the database after a restart.
+func (s *Service) ProcessAutoApprovals(ctx context.Context) {
+	a := s.neg().Autonomia
+	if !a.AutoAprobarPedidos {
+		return
+	}
+	orders, err := s.Store.DueAutoApprovals(ctx, s.now().Add(-time.Duration(a.AutoEsperaMinutos)*time.Minute))
+	if err != nil {
+		return
+	}
+	for _, o := range orders {
+		if ctx.Err() != nil {
+			return
+		}
+		_, _ = s.autoApprove(ctx, o.ID)
+	}
+}
+
 // Approve is the owner's "Aceptar" button.
 func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.Order, error) {
 	s.mu.Lock()
@@ -719,6 +832,25 @@ func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.
 	if o.Status != store.OrderPendingApprove {
 		s.mu.Unlock()
 		return o, fmt.Errorf("el pedido #%d está en estado %q; solo se aprueban pedidos 'por_aprobar'", o.ID, o.Status)
+	}
+	if by == "ia-auto" {
+		a := s.neg().Autonomia
+		ok, _ := s.canAutoApprove(o, a)
+		if !ok || o.AutoApprovalSince == nil || s.now().Before(o.AutoApprovalSince.Add(time.Duration(a.AutoEsperaMinutos)*time.Minute)) {
+			s.mu.Unlock()
+			return o, errors.New("el pedido no está listo para la aprobación automática")
+		}
+		if a.AutoEsperaMinutos > 0 {
+			contact, err := s.Store.GetContact(ctx, o.Phone)
+			if (err == nil && (contact.AIPaused || contact.Archived)) || (err != nil && !errors.Is(err, store.ErrNotFound)) {
+				s.mu.Unlock()
+				return o, errors.New("el chat requiere revisión antes de aprobar")
+			}
+			if _, err := s.Store.PendingReply(ctx, o.Phone); !errors.Is(err, store.ErrNotFound) {
+				s.mu.Unlock()
+				return o, errors.New("hay mensajes por revisar antes de aprobar")
+			}
+		}
 	}
 	if missing := Missing(o); len(missing) > 0 {
 		s.mu.Unlock()
@@ -776,13 +908,75 @@ func (s *Service) Reject(ctx context.Context, orderID int64, reason, by string) 
 	return o, nil
 }
 
-// Cancel cancels the open order of a customer (they changed their mind).
+// Cancel handles requests that refer to a single order in the conversation.
 func (s *Service) Cancel(ctx context.Context, phone, reason, by string) (store.Order, error) {
+	return s.CancelOrder(ctx, phone, 0, reason, by)
+}
+
+// ErrCancellationReview means the request was recorded for the owner.
+var ErrCancellationReview = errors.New("solicitud de cancelación pendiente de revisión")
+
+func (s *Service) CancelOrder(ctx context.Context, phone string, orderID int64, reason, by string) (store.Order, error) {
+	unlockDispatch := s.LockDispatch()
+	defer unlockDispatch()
 	s.mu.Lock()
-	o, err := s.Store.OpenOrderFor(ctx, phone)
+	orders, err := s.Store.ConversationOrders(ctx, phone)
 	if err != nil {
 		s.mu.Unlock()
-		return o, fmt.Errorf("no hay pedido abierto para cancelar")
+		return store.Order{}, err
+	}
+	var o store.Order
+	for _, candidate := range orders {
+		if orderID != 0 && candidate.ID != orderID {
+			continue
+		}
+		switch candidate.Status {
+		case store.OrderDraft, store.OrderPendingApprove, store.OrderAwaitPayment, store.OrderApproved,
+			store.OrderInDropi, store.OrderInTransit, store.OrderIssue:
+			if o.ID != 0 {
+				s.mu.Unlock()
+				return store.Order{}, errors.New("hay varios pedidos activos; pregunta cuál quiere cancelar y usa su pedido_id")
+			}
+			o = candidate
+		case store.OrderCancelled:
+			if orderID == candidate.ID {
+				s.mu.Unlock()
+				return candidate, nil
+			}
+		}
+	}
+	if o.ID == 0 {
+		s.mu.Unlock()
+		return o, errors.New("no hay pedido activo en este chat para cancelar")
+	}
+	if o.DropiOrderID != "" || o.TrackingNumber != "" || (!o.Open() && o.Status != store.OrderApproved) {
+		status := "sin confirmar"
+		if o.DropiOrderID != "" && s.Dropi != nil && !strings.HasPrefix(phone, "sim-") {
+			if client, ok := s.Dropi().(interface {
+				OrderStatus(context.Context, string) (string, error)
+			}); ok {
+				readCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+				if current, err := client.OrderStatus(readCtx, o.DropiOrderID); err == nil {
+					status = current
+				}
+				cancel()
+			}
+		}
+		if status != "CANCELADO" {
+			message := fmt.Sprintf("El cliente pidió cancelar el pedido #%d. Dropi: %s. Estado en Dropi: %s. Revisa si todavía se puede detener el envío.", o.ID, o.DropiOrderID, status)
+			added, err := s.Store.AddOpenAlert(ctx, store.Alert{Phone: phone, OrderID: o.ID, Kind: store.AlertCancellation, Message: message})
+			if err == nil && added {
+				s.Store.Audit(ctx, phone, by, "cancelacion_solicitada", fmt.Sprintf("pedido %d: %s", o.ID, reason))
+			}
+			s.mu.Unlock()
+			if err != nil {
+				return o, err
+			}
+			if added && !strings.HasPrefix(phone, "sim-") {
+				s.notifyOwner(ctx, message)
+			}
+			return o, ErrCancellationReview
+		}
 	}
 	o.Status = store.OrderCancelled
 	o.RejectReason = strings.TrimSpace(reason)
@@ -793,6 +987,10 @@ func (s *Service) Cancel(ctx context.Context, phone, reason, by string) (store.O
 		_ = s.Store.ResolveOrderAlerts(ctx, o.ID)
 		s.Store.Audit(ctx, phone, by, "pedido_cancelado", reason)
 		_ = s.Store.SetStage(ctx, phone, "perdido")
+		if o.AdvanceAmount > 0 && o.PaymentStatus == store.PayConfirmed {
+			_, _ = s.Store.AddAlert(ctx, store.Alert{Phone: phone, OrderID: o.ID, Kind: store.AlertInfo,
+				Message: fmt.Sprintf("Pedido #%d cancelado con anticipo confirmado. Revisa el pago con el cliente.", o.ID)})
+		}
 	}
 	return o, err
 }
@@ -872,8 +1070,14 @@ func (s *Service) OwnerEdit(ctx context.Context, orderID int64, in DraftInput, r
 		return o, fmt.Errorf("el pedido #%d ya no se puede editar (estado %s)", o.ID, o.Status)
 	}
 	product, _ := s.Catalog.Get(o.ProductSKU)
-	if in.OfferID != "" {
-		if offer, ok := product.Offer(in.OfferID); ok {
+	if in.Quantity != 0 {
+		total, err := s.VolumeQuote(ctx, o.Phone, product.SKU, in.Quantity, o.ID)
+		if err != nil {
+			return o, err
+		}
+		o.Units, o.Total, o.OfferID, o.OfferLabel = in.Quantity, total, volumeOffer, fmt.Sprintf("%d unidades", in.Quantity)
+	} else if in.OfferID != "" {
+		if offer, ok := product.Offer(in.OfferID); ok && !offer.Minimum {
 			o.OfferID, o.OfferLabel, o.Units, o.Total = offer.ID, offer.Label, offer.Units, offer.Price
 		}
 	}
@@ -913,6 +1117,10 @@ func (s *Service) OwnerEdit(ctx context.Context, orderID int64, in DraftInput, r
 				o.PaymentRef = fmt.Sprintf("PED%d-%04d", o.ID, s.now().Unix()%10000)
 			}
 		}
+	}
+	if o.AutoApprovalSince != nil {
+		// An owner edit returns the order to manual review.
+		o.AutoApprovalSince = nil
 	}
 	o, err = s.Store.SaveOrder(ctx, o)
 	if err == nil {
@@ -995,7 +1203,7 @@ func titleCase(s string) string {
 // inFlight returns the customer's latest order if it was already approved and
 // has not been delivered or closed yet.
 func (s *Service) inFlight(ctx context.Context, phone string) (store.Order, bool) {
-	orders, err := s.Store.OrdersFor(ctx, phone)
+	orders, err := s.Store.ConversationOrders(ctx, phone)
 	if err != nil || len(orders) == 0 {
 		return store.Order{}, false
 	}
@@ -1032,7 +1240,7 @@ func StatusNote(o store.Order) string {
 		return "El equipo NO aprobó este pedido: NO se va a enviar, no existe guía ni está en camino." + reasonNote(o) +
 			" Si el cliente pregunta, explícale con honestidad y tacto qué pasó usando ese motivo (sin inventar otros y sin culparlo); no digas que va en camino ni que espere la guía. Si el motivo se puede corregir (por ejemplo un dato o la zona), ofrécele intentarlo de nuevo; si no, escala con escalar_a_humano."
 	case store.OrderCancelled:
-		return "Este pedido fue cancelado: NO se va a enviar, no existe guía ni está en camino." + reasonNote(o) +
+		return "Este pedido fue cancelado." + reasonNote(o) +
 			" Si el cliente pregunta, dile que está cancelado y por qué; no digas que va en camino. Si quiere comprar de nuevo, toma sus datos otra vez."
 	}
 	return ""

@@ -5,7 +5,9 @@ package hub
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -89,12 +91,32 @@ func (h *Hub) Settings() settings.Settings {
 	return h.cur
 }
 
+// TranscribeVoice can be enabled independently of the chat model.
+func (h *Hub) TranscribeVoice(ctx context.Context, extension string, audio io.Reader) (string, error) {
+	p, ok := h.Settings().IA.AudioProvider()
+	if !ok {
+		return "", nil
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return llm.Speech(ctx, client, p.AudioBackend(), p.APIKey, extension, audio)
+}
+
 // WhatsApp returns the live Cloud API client (nil when that channel is not the
 // selected one or is not configured).
 func (h *Hub) WhatsApp() *whatsapp.Client {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.wa
+}
+
+func (h *Hub) SendProductMedia(ctx context.Context, to, mime string, data []byte) (string, error) {
+	if h.Settings().WhatsApp.UsesWeb() {
+		return h.Web.SendProductMedia(ctx, to, mime, data)
+	}
+	if client := h.WhatsApp(); client != nil {
+		return client.SendProductMedia(ctx, to, mime, data)
+	}
+	return "", whatsapp.ErrNotConfigured
 }
 
 // Wompi returns the live Wompi client (nil when not configured).
@@ -170,6 +192,44 @@ func (h *Hub) Dropi() dropi.API {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.dropi
+}
+
+// DropiProductWithDetails augments the MCP catalog entry with the integrations
+// API detail when the configured Dropi login exposes only the product list.
+func (h *Hub) DropiProductWithDetails(ctx context.Context, id string) (dropi.Product, error) {
+	p, err, _ := h.dropiProductDetails(ctx, id)
+	return p, err
+}
+
+// DropiProductDescription reports detail lookup failures even when the catalog
+// lookup succeeded and is usable for stock or pricing.
+func (h *Hub) DropiProductDescription(ctx context.Context, id string) (dropi.Product, error) {
+	p, err, detailErr := h.dropiProductDetails(ctx, id)
+	if detailErr != nil {
+		return p, detailErr
+	}
+	return p, err
+}
+
+func (h *Hub) dropiProductDetails(ctx context.Context, id string) (dropi.Product, error, error) {
+	client := h.Dropi()
+	if client == nil {
+		return dropi.Product{}, errors.New("Dropi no está conectado"), nil
+	}
+	p, err := client.Product(ctx, id)
+	config := h.Settings().Dropi
+	if _, mcp := client.(*dropi.MCPAPI); !mcp || p.Details != "" || strings.TrimSpace(config.Token) == "" {
+		return p, err, nil
+	}
+	detail, detailErr := dropi.New(config.Token, config.Sandbox).Product(ctx, id)
+	if detailErr != nil {
+		return p, err, detailErr
+	}
+	if err != nil {
+		return detail, nil, nil
+	}
+	p.Details = detail.Details
+	return p, nil, nil
 }
 
 // Channel is the selected WhatsApp channel ("cloud" or "web").

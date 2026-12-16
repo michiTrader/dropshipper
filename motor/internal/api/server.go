@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
@@ -51,7 +52,9 @@ type Server struct {
 	Log      *log.Logger
 	Started  time.Time
 
-	logins mcpLogins // Dropi logins in progress
+	logins      mcpLogins // Dropi logins in progress
+	dropkiller  dropkillerConnection
+	chatAvatars sync.Map // cache of supplier image URLs by exact product reference
 }
 
 // Handler builds the HTTP routes.
@@ -66,26 +69,41 @@ func (s *Server) Handler() http.Handler {
 	// Dropi sends the browser back here after the login; the one-use "state"
 	// created by the panel is the proof, so it needs no panel token.
 	mux.HandleFunc("GET /dropi/callback", s.dropiCallback)
+	mux.HandleFunc("GET /dropkiller/callback", s.dropkillerCallback)
+	mux.HandleFunc("POST /api/acceso/sesion", s.panelLogin)
+	mux.HandleFunc("DELETE /api/acceso/sesion", s.panelLogout)
 
 	// Panel API (admin token).
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/estado", s.status)
 	api.HandleFunc("GET /api/stats", s.stats)
+	api.HandleFunc("GET /api/stats/ventas", s.salesHistory)
 	api.HandleFunc("GET /api/eventos", s.events)
 	s.settingsRoutes(api)
+	s.dropkillerRoutes(api)
 	s.whatsWebRoutes(api)
 	s.productRoutes(api)
+	s.productMediaRoutes(api)
 	api.HandleFunc("GET /api/contactos", s.contacts)
+	api.HandleFunc("GET /api/avatar-producto/{sku}", s.chatProductAvatar)
 	api.HandleFunc("GET /api/contactos/{phone}", s.contact)
 	api.HandleFunc("GET /api/contactos/{phone}/mensajes", s.messages)
 	api.HandleFunc("GET /api/contactos/{phone}/auditoria", s.audit)
 	api.HandleFunc("POST /api/contactos/{phone}/enviar", s.ownerSend)
+	api.HandleFunc("POST /api/contactos/{phone}/adjuntos", s.ownerSendAttachment)
+	api.HandleFunc("GET /api/contactos/{phone}/borrador-laia", s.getChatDraft)
+	api.HandleFunc("POST /api/contactos/{phone}/borrador-laia", s.makeChatDraft)
+	api.HandleFunc("POST /api/contactos/{phone}/borrador-laia/enviar", s.sendChatDraft)
 	api.HandleFunc("POST /api/contactos/{phone}/pausar", s.pause)
+	api.HandleFunc("POST /api/contactos/{phone}/reiniciar-contexto", s.resetChatContext)
 	api.HandleFunc("POST /api/contactos/{phone}/responder", s.forceReply)
 	api.HandleFunc("POST /api/contactos/{phone}/leido", s.markRead)
 	api.HandleFunc("POST /api/contactos/{phone}/archivar", s.archive)
 	api.HandleFunc("GET /api/pedidos", s.orders)
 	api.HandleFunc("GET /api/pedidos/{id}", s.order)
+	api.HandleFunc("GET /api/pedidos/{id}/volumen", s.orderVolume)
+	api.HandleFunc("PUT /api/pedidos/{id}/volumen", s.setOrderVolume)
+	api.HandleFunc("GET /api/pedidos/{id}/contexto-laia", s.orderAssistantContext)
 	api.HandleFunc("DELETE /api/pedidos/{id}", s.deleteOrder)
 	api.HandleFunc("POST /api/pedidos/borrar-simulador", s.deleteSimOrders)
 	api.HandleFunc("POST /api/pedidos/{id}/aprobar", s.approve)
@@ -154,6 +172,14 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if got == "" {
 			got = r.URL.Query().Get("token") // EventSource and <img> cannot set headers
+		}
+		if got == "" && s.validPanelSession(r, want) {
+			if !samePanelOrigin(r) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "abre esta acción desde el panel"})
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
 		}
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token inválido", "requiere_token": true})
@@ -225,6 +251,15 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, st)
 }
 
+func (s *Server) salesHistory(w http.ResponseWriter, r *http.Request) {
+	days, err := s.Store.SalesHistory(r.Context(), time.Now(), 30)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, days)
+}
+
 // events streams change notifications to the panel (Server-Sent Events).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -265,7 +300,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 func (s *Server) contacts(w http.ResponseWriter, r *http.Request) {
 	// ?archivados=1 lists the archive; by default the inbox.
 	archived := r.URL.Query().Get("archivados") == "1"
-	cs, err := s.Store.ListContacts(r.Context(), archived)
+	q := r.URL.Query()
+	var cs []store.Contact
+	var err error
+	if q.Has("limite") {
+		limit, _ := strconv.Atoi(q.Get("limite"))
+		offset, _ := strconv.Atoi(q.Get("desde"))
+		cs, err = s.Store.SearchContacts(r.Context(), archived, limitRunes(strings.TrimSpace(q.Get("q")), 120), min(100, max(1, limit)), max(0, offset))
+	} else {
+		cs, err = s.Store.ListContacts(r.Context(), archived)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -273,7 +317,11 @@ func (s *Server) contacts(w http.ResponseWriter, r *http.Request) {
 	if cs == nil {
 		cs = []store.Contact{}
 	}
-	writeJSON(w, 200, cs)
+	views := make([]contactView, 0, len(cs))
+	for _, c := range cs {
+		views = append(views, s.contactView(r.Context(), c))
+	}
+	writeJSON(w, 200, views)
 }
 
 func (s *Server) contact(w http.ResponseWriter, r *http.Request) {
@@ -287,12 +335,40 @@ func (s *Server) contact(w http.ResponseWriter, r *http.Request) {
 	if orders == nil {
 		orders = []store.Order{}
 	}
-	writeJSON(w, 200, map[string]any{"contacto": c, "pedidos": orders})
+	cutoff, err := s.Store.ChatContextCutoff(r.Context(), phone)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"contacto": s.contactView(r.Context(), c), "pedidos": orders, "contexto_desde": cutoff})
+}
+
+func (s *Server) resetChatContext(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm bool `json:"confirmar"`
+	}
+	if err := readJSON(r, &in); err != nil || !in.Confirm {
+		writeErr(w, errors.New("confirma que quieres reiniciar el contexto"))
+		return
+	}
+	id, err := s.Engine.ResetChatContext(r.Context(), r.PathValue("phone"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"contexto_desde": id})
 }
 
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	ms, err := s.Store.Messages(r.Context(), r.PathValue("phone"), after, 1000)
+	var ms []store.Message
+	var err error
+	if r.URL.Query().Has("antes") {
+		before, _ := strconv.ParseInt(r.URL.Query().Get("antes"), 10, 64)
+		ms, err = s.Store.ChatMessagePage(r.Context(), r.PathValue("phone"), max(0, before), max(0, after), 100)
+	} else {
+		ms, err = s.Store.Messages(r.Context(), r.PathValue("phone"), after, 1000)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return

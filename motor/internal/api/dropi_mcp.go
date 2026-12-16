@@ -139,20 +139,25 @@ func (s *Server) dropiCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func callbackPage(w http.ResponseWriter, ok bool, msg string) {
+	providerCallbackPage(w, ok, "Dropi", msg, "/")
+}
+
+func providerCallbackPage(w http.ResponseWriter, ok bool, provider, msg, back string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	title, color := "Dropi conectado", "#15803d"
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	title, color := provider+" conectado", "#15803d"
 	if !ok {
-		title, color = "No se pudo conectar Dropi", "#b91c1c"
+		title, color = "No se pudo conectar "+provider, "#b91c1c"
 		w.WriteHeader(http.StatusBadRequest)
 	}
 	refresh := ""
 	if ok {
-		refresh = `<meta http-equiv="refresh" content="3;url=/">`
+		refresh = `<meta http-equiv="refresh" content="3;url=` + html.EscapeString(back) + `">`
 	}
 	fmt.Fprintf(w, `<!doctype html><html lang="es"><head><meta charset="utf-8">%s<meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title></head>`+
-		`<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1 style="color:%s">%s</h1><p>%s</p><p><a href="/">Volver al panel</a></p></body></html>`,
-		refresh, html.EscapeString(title), color, html.EscapeString(title), html.EscapeString(msg))
+		`<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1 style="color:%s">%s</h1><p>%s</p><p><a href="%s">Volver al panel</a></p></body></html>`,
+		refresh, html.EscapeString(title), color, html.EscapeString(title), html.EscapeString(msg), html.EscapeString(back))
 }
 
 // mcpDisconnect forgets the Dropi login (the REST token, if any, stays).

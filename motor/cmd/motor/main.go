@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -100,6 +101,14 @@ func serve(dir string, lg *log.Logger) error {
 	}
 	defer a.close()
 	cfg := a.cfg
+	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, fmt.Sprint(cfg.Port)))
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if err := a.st.RecoverAssistedDrafts(context.Background()); err != nil {
+		return err
+	}
 
 	zones, err := rules.LoadZones(filepath.Join(cfg.KnowledgeDir, "zonas.yaml"))
 	if err != nil {
@@ -132,14 +141,26 @@ func serve(dir string, lg *log.Logger) error {
 		Origin: func() (string, string) { d := h.Settings().Dropi; return d.OriginDept, d.OriginCity },
 	}
 	a.set.OnChange(func(settings.Settings) { ship.Clear() })
-	sv := &sales.Service{Store: a.st, Catalog: a.cat, Zones: zones, Negocio: live, Payments: h, Shipping: ship}
-	seller := &agent.Seller{LLM: h.AI, Sales: sv, Store: a.st, Catalog: a.cat, Zones: zones, Negocio: live}
+	sv := &sales.Service{Store: a.st, Catalog: a.cat, Zones: zones, Negocio: live, Payments: h, Shipping: ship, Dropi: h.Dropi}
+	seller := &agent.Seller{LLM: h.AI, Sales: sv, Store: a.st, Catalog: a.cat, Zones: zones, Negocio: live, MediaDir: mediaDir, Voice: h.TranscribeVoice, DescribePhoto: h.DescribeProductPhoto, ReadSupplierProduct: h.DropiProductWithDetails}
 	engine := convo.NewEngine(a.st, seller, sv, h, live, lg)
+	engine.ReplyWindow = func() time.Duration {
+		if h.Channel() == config.ChannelWeb {
+			return 0
+		}
+		return 24 * time.Hour
+	}
 	sv.Notifier = engine
 	defer engine.Close()
+	srv := &api.Server{
+		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
+		MediaDir: mediaDir, Log: lg, Started: time.Now().UTC(),
+	}
+	sv.AfterAutoApproval = srv.ShipAutoApproved
+
 	h.Web.SetHandlers(
 		func(ctx context.Context, m whatsweb.Message) {
-			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At}
+			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At, ReviewOnly: m.ReviewOnly}
 			if err := engine.HandleInbound(ctx, in); err != nil {
 				lg.Printf("mensaje de %s: %v", m.Phone, err)
 			}
@@ -154,21 +175,34 @@ func serve(dir string, lg *log.Logger) error {
 		func() { engine.Events.Publish(convo.Event{Type: "whatsapp"}) },
 	)
 
-	srv := &api.Server{
-		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
-		MediaDir: mediaDir, Log: lg, Started: time.Now().UTC(),
-	}
 	// Through the tunnel only the webhooks are reachable, never the panel.
 	h.Tunnel.SetHandler(srv.Handler())
 	h.Tunnel.OnChange(func() { engine.Events.Publish(convo.Event{Type: "whatsapp"}) })
 	httpSrv := &http.Server{
-		Addr:              fmt.Sprintf("0.0.0.0:%d", cfg.Port),
+		Addr:              listener.Addr().String(),
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	inboxDone := make(chan struct{})
+	pendingDone := make(chan struct{})
+	approvalDone := make(chan struct{})
+	go func() {
+		defer close(inboxDone)
+		srv.RunWhatsAppInbox(ctx)
+	}()
+	go func() {
+		defer close(pendingDone)
+		engine.RunPendingReplies(ctx)
+	}()
+	defer func() {
+		stop()
+		<-inboxDone
+		<-pendingDone
+		<-approvalDone
+	}()
 
 	// Changes made from the terminal (another process) reach this one here.
 	go a.set.Watch(ctx, 3*time.Second, func() {
@@ -177,6 +211,19 @@ func serve(dir string, lg *log.Logger) error {
 		}
 		lg.Printf("configuración actualizada desde la terminal u otro proceso")
 	})
+	go func() {
+		defer close(approvalDone)
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				sv.ProcessAutoApprovals(ctx)
+			}
+		}
+	}()
 	go func() {
 		t := time.NewTicker(15 * time.Minute)
 		defer t.Stop()
@@ -227,9 +274,10 @@ func serve(dir string, lg *log.Logger) error {
 		}
 	}()
 
+	go srv.WatchCandidateStock(ctx)
 	printBanner(lg, a, h, cfg.Port)
 	errCh := make(chan error, 1)
-	go func() { errCh <- httpSrv.ListenAndServe() }()
+	go func() { errCh <- httpSrv.Serve(listener) }()
 	select {
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {

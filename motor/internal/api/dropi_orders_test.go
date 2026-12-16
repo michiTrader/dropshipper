@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/dropi"
+	"github.com/michiTrader/dropshipper/motor/internal/sales"
+	"github.com/michiTrader/dropshipper/motor/internal/settings"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 )
 
@@ -89,6 +93,153 @@ func pendingOrder(t *testing.T, e *env, status string, dropiProductID string) in
 
 func orderURL(id int64, action string) string {
 	return "/api/pedidos/" + strconv.FormatInt(id, 10) + "/" + action
+}
+
+type orderTransport func(*http.Request) (*http.Response, error)
+
+func (f orderTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAutomaticApprovalHandoffAndShipmentStatus(t *testing.T) {
+	for _, mode := range []string{"real", "simulador", "error de Dropi", "fuera de las reglas", "cancelado durante la espera"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newEnv(t, "")
+			err := e.set.Update(t.Context(), func(st *settings.Settings) error {
+				st.Negocio.Autonomia.AutoAprobarPedidos = true
+				st.Negocio.Autonomia.AutoSoloRiesgoBajo = true
+				st.Negocio.Dropi.Modo = "api"
+				st.Dropi.Token = "tok-dropi-pruebas"
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := e.srv.Hub.Dropi().(*dropi.Client)
+			calls := 0
+			client.HTTP.Transport = orderTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.Path != "/integrations/orders/myorders" {
+					t.Fatalf("solicitud inesperada: %s %s", r.Method, r.URL.Path)
+				}
+				calls++
+				if mode == "error de Dropi" {
+					return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("servicio no disponible"))}, nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"isSuccess":true,"objects":{"id":9912}}`))}, nil
+			})
+			e.srv.Sales.AfterAutoApproval = e.srv.ShipAutoApproved
+			now := time.Now().UTC()
+			e.srv.Sales.Now = func() time.Time { return now }
+			id := pendingOrder(t, e, store.OrderDraft, "555")
+			p := e.cat.Default()
+			p.CostConfirmed = true
+			if _, err := e.cat.Save(t.Context(), p); err != nil {
+				t.Fatal(err)
+			}
+			order, err := e.srv.Store.GetOrder(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			order.Risk = "normal"
+			if mode == "simulador" {
+				order.Phone = "sim-envio"
+			}
+			if mode == "fuera de las reglas" {
+				order.Risk = "lejano"
+			}
+			if _, err = e.srv.Store.SaveOrder(t.Context(), order); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := e.srv.Sales.Confirm(t.Context(), order.Phone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Status != store.OrderPendingApprove || calls != 0 {
+				t.Fatalf("confirmar no debe crear una orden de inmediato: %s, %d llamadas", result.Status, calls)
+			}
+			now = now.Add(9 * time.Minute)
+			e.srv.Sales.ProcessAutoApprovals(t.Context())
+			if calls != 0 {
+				t.Fatal("la orden se creó antes de cumplirse los diez minutos")
+			}
+			if mode == "cancelado durante la espera" {
+				if _, err := e.srv.Sales.CancelOrder(t.Context(), order.Phone, id, "el cliente se retractó", "ia"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now = now.Add(time.Minute)
+			e.srv.Sales.ProcessAutoApprovals(t.Context())
+			saved, err := e.srv.Store.GetOrder(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "real" {
+				if retry := e.srv.ShipAutoApproved(t.Context(), order); retry.DropiOrderID != "9912" {
+					t.Fatalf("no se recuperó la orden ya creada: %+v", retry)
+				}
+			}
+			last := e.do("GET", "/api/pedidos/ultimo-envio", nil)
+			if last.Code != 200 {
+				t.Fatalf("estado de envío: %d %s", last.Code, last.Body)
+			}
+			want := map[string]string{"real": store.OrderInDropi, "simulador": store.OrderApproved, "error de Dropi": store.OrderApproved, "fuera de las reglas": store.OrderPendingApprove, "cancelado durante la espera": store.OrderCancelled}
+			wantCalls := 0
+			if mode == "real" || mode == "error de Dropi" {
+				wantCalls = 1
+			}
+			if saved.Status != want[mode] || calls != wantCalls {
+				t.Fatalf("estado=%s, llamadas a Dropi=%d; esperado %s, %d", saved.Status, calls, want[mode], wantCalls)
+			}
+			shipment := last.json(t)
+			if mode == "simulador" {
+				if shipment["id"] != float64(0) {
+					t.Fatalf("la prueba no debe aparecer en el panel: %s", last.Body)
+				}
+			} else if shipment["id"] != float64(id) || shipment["status"] != want[mode] ||
+				shipment["requiere_revision"] != (mode == "error de Dropi") {
+				t.Fatalf("estado del panel: %s", last.Body)
+			}
+		})
+	}
+}
+
+func TestCancellationUsesDropiStatusWithoutAssumingSuccess(t *testing.T) {
+	e := newEnv(t, "")
+	connectDropi(t, e, "tok-dropi-pruebas")
+	e.srv.Sales.Dropi = e.srv.Hub.Dropi
+	ctx := t.Context()
+	id := pendingOrder(t, e, store.OrderInDropi, "555")
+	o, err := e.srv.Store.GetOrder(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.DropiOrderID = "9912"
+	if _, err := e.srv.Store.SaveOrder(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	status := "PENDIENTE"
+	client := e.srv.Hub.Dropi().(*dropi.Client)
+	client.HTTP.Transport = orderTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/orders/myorders/9912") {
+			t.Fatalf("solicitud inesperada: %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(
+			`{"isSuccess":true,"objects":{"id":9912,"status":"` + status + `"}}`))}, nil
+	})
+	for range 2 {
+		got, err := e.srv.Sales.CancelOrder(ctx, o.Phone, id, "ya no lo quiere", "ia")
+		if !errors.Is(err, sales.ErrCancellationReview) || got.Status != store.OrderInDropi {
+			t.Fatalf("cancelación pendiente: estado %q, error %v", got.Status, err)
+		}
+	}
+	alerts, err := e.srv.Store.OpenAlerts(ctx)
+	if err != nil || len(alerts) != 1 || alerts[0].Kind != store.AlertCancellation {
+		t.Fatalf("alertas: %+v, %v", alerts, err)
+	}
+	status = "CANCELADO"
+	got, err := e.srv.Sales.CancelOrder(ctx, o.Phone, id, "ya no lo quiere", "ia")
+	if err != nil || got.Status != store.OrderCancelled {
+		t.Fatalf("cancelación confirmada: estado %q, error %v", got.Status, err)
+	}
 }
 
 func TestApproveCreatesTheOrderInDropiOnlyOnce(t *testing.T) {

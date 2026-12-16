@@ -14,6 +14,9 @@ document.addEventListener('themechange', paintThemeButton);
 
 hydrateIcons();
 paintThemeButton();
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+}
 window.addEventListener('DOMContentLoaded', () => {
   boot().catch((err) => { if (!$('#login').classList.contains('hidden')) return; toast(err.message, true); });
 });

@@ -71,13 +71,14 @@ type Order struct {
 	Notes            string `json:"notes"`
 	// RejectReason is why the owner rejected or cancelled the order. The AI
 	// reads it to explain the situation to the customer.
-	RejectReason   string     `json:"reject_reason"`
-	DropiOrderID   string     `json:"dropi_order_id"`
-	TrackingNumber string     `json:"tracking_number"`
-	ConfirmedAt    *time.Time `json:"confirmed_at"`
-	ApprovedAt     *time.Time `json:"approved_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	RejectReason      string     `json:"reject_reason"`
+	DropiOrderID      string     `json:"dropi_order_id"`
+	TrackingNumber    string     `json:"tracking_number"`
+	ConfirmedAt       *time.Time `json:"confirmed_at"`
+	ApprovedAt        *time.Time `json:"approved_at"`
+	AutoApprovalSince *time.Time `json:"auto_approval_since,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // Open reports whether the order is still being worked on before shipping.
@@ -92,15 +93,15 @@ func (o Order) Open() bool {
 const orderCols = `id, phone, status, product_sku, product_name, offer_id, offer_label, units, total,
 	customer_name, customer_id_number, customer_phone, department, city, neighborhood, address, address_refs, email,
 	risk, payment_policy, advance_amount, cod_amount, payment_status, payment_ref, payment_link, payment_proof,
-	carrier, zone_reason, profit_json, notes, reject_reason, dropi_order_id, tracking_number, confirmed_at, approved_at, created_at, updated_at`
+	carrier, zone_reason, profit_json, notes, reject_reason, dropi_order_id, tracking_number, confirmed_at, approved_at, auto_approval_since, created_at, updated_at`
 
 func scanOrder(row interface{ Scan(...any) error }) (Order, error) {
 	var o Order
-	var conf, appr sql.NullTime
+	var conf, appr, auto sql.NullTime
 	err := row.Scan(&o.ID, &o.Phone, &o.Status, &o.ProductSKU, &o.ProductName, &o.OfferID, &o.OfferLabel, &o.Units, &o.Total,
 		&o.CustomerName, &o.CustomerIDNumber, &o.CustomerPhone, &o.Department, &o.City, &o.Neighborhood, &o.Address, &o.AddressRefs, &o.Email,
 		&o.Risk, &o.PaymentPolicy, &o.AdvanceAmount, &o.CODAmount, &o.PaymentStatus, &o.PaymentRef, &o.PaymentLink, &o.PaymentProof,
-		&o.Carrier, &o.ZoneReason, &o.ProfitJSON, &o.Notes, &o.RejectReason, &o.DropiOrderID, &o.TrackingNumber, &conf, &appr, &o.CreatedAt, &o.UpdatedAt)
+		&o.Carrier, &o.ZoneReason, &o.ProfitJSON, &o.Notes, &o.RejectReason, &o.DropiOrderID, &o.TrackingNumber, &conf, &appr, &auto, &o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return o, ErrNotFound
@@ -115,6 +116,9 @@ func scanOrder(row interface{ Scan(...any) error }) (Order, error) {
 		t := appr.Time
 		o.ApprovedAt = &t
 	}
+	if auto.Valid {
+		o.AutoApprovalSince = &auto.Time
+	}
 	return o, nil
 }
 
@@ -127,6 +131,9 @@ func (s *Store) SaveOrder(ctx context.Context, o Order) (Order, error) {
 	if o.Units <= 0 {
 		o.Units = 1
 	}
+	if o.Status != OrderPendingApprove {
+		o.AutoApprovalSince = nil
+	}
 	if o.ID == 0 {
 		if o.Status == "" {
 			o.Status = OrderDraft
@@ -135,12 +142,12 @@ func (s *Store) SaveOrder(ctx context.Context, o Order) (Order, error) {
 		res, err := s.db.ExecContext(ctx, `INSERT INTO orders(phone, status, product_sku, product_name, offer_id, offer_label, units, total,
 			customer_name, customer_id_number, customer_phone, department, city, neighborhood, address, address_refs, email,
 			risk, payment_policy, advance_amount, cod_amount, payment_status, payment_ref, payment_link, payment_proof,
-			carrier, zone_reason, profit_json, notes, reject_reason, dropi_order_id, tracking_number, confirmed_at, approved_at, created_at, updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			carrier, zone_reason, profit_json, notes, reject_reason, dropi_order_id, tracking_number, confirmed_at, approved_at, auto_approval_since, created_at, updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			o.Phone, o.Status, o.ProductSKU, o.ProductName, o.OfferID, o.OfferLabel, o.Units, o.Total,
 			o.CustomerName, o.CustomerIDNumber, o.CustomerPhone, o.Department, o.City, o.Neighborhood, o.Address, o.AddressRefs, o.Email,
 			o.Risk, o.PaymentPolicy, o.AdvanceAmount, o.CODAmount, o.PaymentStatus, o.PaymentRef, o.PaymentLink, o.PaymentProof,
-			o.Carrier, o.ZoneReason, o.ProfitJSON, o.Notes, o.RejectReason, o.DropiOrderID, o.TrackingNumber, o.ConfirmedAt, o.ApprovedAt, o.CreatedAt, o.UpdatedAt)
+			o.Carrier, o.ZoneReason, o.ProfitJSON, o.Notes, o.RejectReason, o.DropiOrderID, o.TrackingNumber, o.ConfirmedAt, o.ApprovedAt, o.AutoApprovalSince, o.CreatedAt, o.UpdatedAt)
 		if err != nil {
 			return o, fmt.Errorf("crear pedido: %w", err)
 		}
@@ -150,12 +157,12 @@ func (s *Store) SaveOrder(ctx context.Context, o Order) (Order, error) {
 	_, err := s.db.ExecContext(ctx, `UPDATE orders SET phone=?, status=?, product_sku=?, product_name=?, offer_id=?, offer_label=?, units=?, total=?,
 		customer_name=?, customer_id_number=?, customer_phone=?, department=?, city=?, neighborhood=?, address=?, address_refs=?, email=?,
 		risk=?, payment_policy=?, advance_amount=?, cod_amount=?, payment_status=?, payment_ref=?, payment_link=?, payment_proof=?,
-		carrier=?, zone_reason=?, profit_json=?, notes=?, reject_reason=?, dropi_order_id=?, tracking_number=?, confirmed_at=?, approved_at=?, updated_at=?
+		carrier=?, zone_reason=?, profit_json=?, notes=?, reject_reason=?, dropi_order_id=?, tracking_number=?, confirmed_at=?, approved_at=?, auto_approval_since=?, updated_at=?
 		WHERE id=?`,
 		o.Phone, o.Status, o.ProductSKU, o.ProductName, o.OfferID, o.OfferLabel, o.Units, o.Total,
 		o.CustomerName, o.CustomerIDNumber, o.CustomerPhone, o.Department, o.City, o.Neighborhood, o.Address, o.AddressRefs, o.Email,
 		o.Risk, o.PaymentPolicy, o.AdvanceAmount, o.CODAmount, o.PaymentStatus, o.PaymentRef, o.PaymentLink, o.PaymentProof,
-		o.Carrier, o.ZoneReason, o.ProfitJSON, o.Notes, o.RejectReason, o.DropiOrderID, o.TrackingNumber, o.ConfirmedAt, o.ApprovedAt, o.UpdatedAt, o.ID)
+		o.Carrier, o.ZoneReason, o.ProfitJSON, o.Notes, o.RejectReason, o.DropiOrderID, o.TrackingNumber, o.ConfirmedAt, o.ApprovedAt, o.AutoApprovalSince, o.UpdatedAt, o.ID)
 	if err != nil {
 		return o, fmt.Errorf("actualizar pedido %d: %w", o.ID, err)
 	}
@@ -167,16 +174,48 @@ func (s *Store) GetOrder(ctx context.Context, id int64) (Order, error) {
 	return scanOrder(s.db.QueryRowContext(ctx, `SELECT `+orderCols+` FROM orders WHERE id = ?`, id))
 }
 
+func (s *Store) DueAutoApprovals(ctx context.Context, cutoff time.Time) ([]Order, error) {
+	return s.queryOrders(ctx, `SELECT `+orderCols+` FROM orders
+		WHERE status = ? AND auto_approval_since <= ? ORDER BY auto_approval_since, id`, OrderPendingApprove, cutoff.UTC())
+}
+
+// ShipmentStatus is the order information displayed in the panel corner.
+type ShipmentStatus struct {
+	ID          int64  `json:"id"`
+	Status      string `json:"status"`
+	DropiID     string `json:"dropi_order_id"`
+	NeedsReview bool   `json:"requiere_revision"`
+}
+
+// LatestShipment ignores draft and simulated orders.
+func (s *Store) LatestShipment(ctx context.Context) (ShipmentStatus, error) {
+	var out ShipmentStatus
+	err := s.db.QueryRowContext(ctx, `SELECT o.id, o.status, o.dropi_order_id,
+		EXISTS (SELECT 1 FROM alerts a WHERE a.order_id = o.id AND a.kind = ? AND a.resolved = 0)
+		FROM orders o WHERE o.phone NOT LIKE 'sim-%' AND o.status <> ?
+		AND (o.confirmed_at IS NOT NULL OR o.approved_at IS NOT NULL)
+		ORDER BY o.updated_at DESC, o.id DESC LIMIT 1`, AlertError, OrderDraft).
+		Scan(&out.ID, &out.Status, &out.DropiID, &out.NeedsReview)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, ErrNotFound
+	}
+	return out, err
+}
+
 // OpenOrderFor returns the most recent still-open order of a phone.
 func (s *Store) OpenOrderFor(ctx context.Context, phone string) (Order, error) {
 	return scanOrder(s.db.QueryRowContext(ctx, `SELECT `+orderCols+` FROM orders
-		WHERE phone = ? AND status IN (?,?,?) ORDER BY id DESC LIMIT 1`,
-		phone, OrderDraft, OrderAwaitPayment, OrderPendingApprove))
+		WHERE phone = ? AND status IN (?,?,?) AND `+conversationOrder+` ORDER BY id DESC LIMIT 1`,
+		phone, OrderDraft, OrderAwaitPayment, OrderPendingApprove, phone))
 }
 
 // OrdersFor returns every order of a phone, newest first.
 func (s *Store) OrdersFor(ctx context.Context, phone string) ([]Order, error) {
 	return s.queryOrders(ctx, `SELECT `+orderCols+` FROM orders WHERE phone = ? ORDER BY id DESC`, phone)
+}
+
+func (s *Store) ConversationOrders(ctx context.Context, phone string) ([]Order, error) {
+	return s.queryOrders(ctx, `SELECT `+orderCols+` FROM orders WHERE phone = ? AND `+conversationOrder+` ORDER BY id DESC`, phone, phone)
 }
 
 // FindOrderByPaymentRef looks an order up by its payment reference.
@@ -251,9 +290,9 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 		q(&st.AwaitingPayment, `SELECT COUNT(*) FROM orders WHERE status = ?`, OrderAwaitPayment),
 		q(&st.Drafts, `SELECT COUNT(*) FROM orders WHERE status = ?`, OrderDraft),
 		q(&st.ApprovedToday, `SELECT COUNT(*) FROM orders WHERE approved_at >= ?`, dayStart),
-		q(&st.SalesToday, `SELECT COALESCE(SUM(total),0) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?)`, append([]any{dayStart}, sold...)...),
-		q(&st.SalesMonth, `SELECT COALESCE(SUM(total),0) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?)`, append([]any{monthStart}, sold...)...),
-		q(&st.OrdersMonth, `SELECT COUNT(*) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?)`, append([]any{monthStart}, sold...)...),
+		q(&st.SalesToday, `SELECT COALESCE(SUM(total),0) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?) AND `+realOrder, append([]any{dayStart}, sold...)...),
+		q(&st.SalesMonth, `SELECT COALESCE(SUM(total),0) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?) AND `+realOrder, append([]any{monthStart}, sold...)...),
+		q(&st.OrdersMonth, `SELECT COUNT(*) FROM orders WHERE approved_at >= ? AND status IN (?,?,?,?) AND `+realOrder, append([]any{monthStart}, sold...)...),
 		q(&st.OpenAlerts, `SELECT COUNT(*) FROM alerts WHERE resolved = 0`),
 		q(&st.MessagesInToday, `SELECT COUNT(*) FROM messages WHERE direction='in' AND created_at >= ?`, dayStart),
 		q(&st.MessagesOutAIToday, `SELECT COUNT(*) FROM messages WHERE sender='ia' AND created_at >= ?`, dayStart),

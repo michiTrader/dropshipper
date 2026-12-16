@@ -31,17 +31,19 @@ document.addEventListener('click', async (e) => {
 async function renderConexiones() {
   const [cfg, est] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
   CN.cfg = cfg; CN.est = est; S.status = est;
+  window.panelAssistant?.refresh();
   const root = $('#conexiones');
   root.innerHTML = `
     <div class="view-head"><div><h2>Conexiones</h2><div class="sub">Todo lo que el Motor necesita para vender. Cada bloque tiene su botón de prueba.</div></div></div>
     <div id="cnIA"></div><div id="cnDropi" style="margin-top:16px"></div><div id="cnWA" style="margin-top:16px"></div><div id="cnNgrok" style="margin-top:16px"></div><div id="cnPay" style="margin-top:16px"></div><div id="cnSec" style="margin-top:16px"></div>`;
-  drawIA(); drawDropi(); drawWhatsApp(); drawNgrok(); drawPagos(); drawSeguridad();
+  drawIA(); drawDropi(); drawWhatsApp(); drawNgrok(); drawPagos(); drawSeguridad(); drawAsistencia();
   refreshBadges();
 }
 
 // =============== IA ===============
 function drawIA() {
   const ia = CN.cfg.ia;
+  const audioProviders = ia.proveedores.filter((p) => p.admite_audio);
   const rows = ia.proveedores.map((p) => `<div class="prov ${p.activo ? 'active' : ''}" data-pid="${esc(p.id)}">
       <div class="mk">${ic('cpu', 18)}</div>
       <div class="info"><b>${esc(p.nombre)} ${p.activo ? '<span class="tag brand">En uso</span>' : ''} ${p.lista ? '' : '<span class="tag warn">Falta la clave</span>'}</b>
@@ -53,8 +55,21 @@ function drawIA() {
     <div class="card-head"><span class="ico">${ic('cpu', 18)}</span><div><h3>Inteligencia artificial</h3>
       <div class="desc">Sirve cualquier proveedor compatible con la API de OpenAI: DeepSeek, OpenAI, OpenRouter, Groq, Gemini, Ollama local, Arxi u otro. Solo necesitas la dirección, el modelo y la clave.</div></div>
       <span class="spacer"></span><button class="btn primary" id="iaAdd">${ic('plus', 14)} Agregar proveedor</button></div>
-    ${rows || '<div class="empty">Aún no hay ningún proveedor. Agrega uno para que el vendedor pueda responder.</div>'}</div>`;
+    ${rows || '<div class="empty">Aún no hay ningún proveedor. Agrega uno para que el vendedor pueda responder.</div>'}
+    <form id="audioProviderForm" class="row gap wrap" style="margin-top:16px">
+      <label class="field"><span>Transcripción de notas de voz</span><select name="proveedor">
+        <option value="">Desactivada</option>
+        ${audioProviders.map((p) => `<option value="${esc(p.id)}" ${ia.proveedor_audio === p.id ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}
+      </select><small>${audioProviders.length ? 'Las notas nuevas se envían al proveedor seleccionado. Se aplica la tarifa de tu cuenta de API.' : 'Agrega una clave de la API oficial de DeepSeek u OpenAI para activarla.'}</small></label>
+      <button class="btn" type="submit" ${audioProviders.length ? '' : 'disabled'}>Guardar transcripción</button>
+    </form></div>`;
   $('#iaAdd').onclick = () => openProvider(null);
+  $('#audioProviderForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const proveedor = formData(e.currentTarget).proveedor || '';
+    try { await put('/api/ia/audio', { proveedor }); toast(proveedor ? 'Transcripción activada.' : 'Transcripción desactivada.'); await renderConexiones(); }
+    catch (err) { toast(err.message, true); }
+  };
   $$('#cnIA .prov').forEach((row) => {
     const p = ia.proveedores.find((x) => x.id === row.dataset.pid);
     row.onclick = async (e) => {
@@ -616,6 +631,33 @@ function drawPagos() {
 }
 
 // =============== Seguridad y acceso ===============
+function drawAsistencia() {
+  const section = document.createElement('section');
+  section.className = 'card';
+  section.style.marginTop = '16px';
+  section.innerHTML = `<div class="card-head"><div><h3>Asistencia</h3>
+    <div class="desc">Recibe un aviso por WhatsApp cuando Sofía te ceda un chat.</div></div></div>
+    <form id="assistanceForm"><label class="field"><span>Tu número personal con indicativo</span>
+      <input name="numero" type="tel" autocomplete="tel" value="${esc(CN.cfg.negocio.notificar?.whatsapp_dueno || '')}" placeholder="573001234567">
+    </label><div class="row gap wrap"><button class="btn primary" type="submit">Guardar número</button><button class="btn" type="button" id="assistanceTest">Probar aviso</button></div></form>`;
+  $('#cnSec').after(section);
+  $('#assistanceTest', section).onclick = (e) => busy(e.currentTarget, async () => {
+    try {
+      await post('/api/whatsapp/asistencia/probar');
+      toast('WhatsApp aceptó el aviso de prueba para tu número guardado.');
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#assistanceForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const numero = String(formData(e.currentTarget).numero || '').replace(/[\s()+-]/g, '');
+    if (numero && !/^[1-9]\d{7,14}$/.test(numero)) { toast('Escribe el número con indicativo internacional.', true); return; }
+    try {
+      await put('/api/ajustes/negocio', { notificar: { whatsapp_dueno: numero } });
+      toast(numero ? 'Número para avisos guardado.' : 'Avisos por WhatsApp desactivados.');
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
 function drawSeguridad() {
   const g = CN.cfg.general; const est = CN.est;
   $('#cnSec').innerHTML = `<div class="card">
@@ -639,7 +681,7 @@ function drawSeguridad() {
   };
   const applyToken = async (token) => {
     await put('/api/ajustes/general', { token_admin: token });
-    S.token = token; localStorage.setItem('ds_token', token); connectEvents();
+    S.token = ''; localStorage.removeItem('ds_token'); connectEvents();
   };
   $('#tkGen').onclick = async () => {
     if (g.token.configurada && !confirm('El token actual dejará de funcionar en los demás dispositivos. ¿Continuar?')) return;

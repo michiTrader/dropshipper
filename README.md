@@ -36,7 +36,7 @@ expuesto. Detalles en [`docs/CONFIGURACION.md`](docs/CONFIGURACION.md).
 | 1. MVP Vendedor | Hecha (vendedora IA, pedidos borrador, aprobaciones, reglas de zona); falta conectar tus cuentas reales |
 | 2. Cobro y postventa | Parcial (Bre-B/Wompi y comprobantes listos; **Aprobar crea la orden en Dropi** y la IA recomienda transportadora con tiempo de entrega; falta recibir guias y estados de Dropi solos y rescatar devoluciones) |
 | 3. Finanzas | Parcial (rentabilidad por pedido y producto, fletes de Dropi; falta Meta Insights) |
-| 4. Cazador + Propuestas | **Parcial.** Pestaña **Cazador** (manual, gratis): apuntas un producto con los datos de Dropi y de la extensión gratuita de DropKiller, y el Motor dice si vale la pena probarlo y cuánto gastar en anuncios. Pendiente: que la IA cace sola (DropKiller Advanced o similar, sin pagar Kalodata Enterprise). Ver `docs/PROPUESTA.md` |
+| 4. Cazador + Propuestas | **Parcial.** En **Cazador**, pulsa **Proponer productos** para ordenar hasta 12 candidatos de Dropi Colombia con más de 100 ventas reportadas en 7 días. El Motor completa fotos, métricas de anuncios, datos de Dropi y flete según lo que puede verificar. La búsqueda se conserva al navegar por el panel. Guarda un hallazgo con un clic y, con la IA activa, genera y descarga un borrador de landing desde el candidato. Ver `docs/PROPUESTA.md` |
 | 5. Landings, 6. Media Buyer, 7. Movil | Pendientes |
 
 ## Todo se configura desde el panel
@@ -59,6 +59,7 @@ Para administradores que prefieran automatizar, el mismo programa trae comandos 
 vuelven al navegador (se muestran enmascarados).
 
 Guia paso a paso (WhatsApp, Bre-B, Dropi): [`docs/CONFIGURACION.md`](docs/CONFIGURACION.md)
+Hoja de ruta de continuidad de chats, ventas asistidas y PWA: [`docs/HOJA-DE-RUTA.md`](docs/HOJA-DE-RUTA.md)
 Propuesta completa: [`docs/PROPUESTA.md`](docs/PROPUESTA.md)
 Por que Arxi todavia no es el motor de agentes: [`docs/DECISION-ARXI.md`](docs/DECISION-ARXI.md)
 

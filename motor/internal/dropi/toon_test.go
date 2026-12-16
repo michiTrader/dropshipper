@@ -7,6 +7,14 @@ import (
 
 const toonProduct = "items[1]:\r\n  - id: 2022974\r\n    sku: Lullabites (gomitas para dormir)\r\n    name: Lullabites (gomitas para dormir)\r\n    sale_price: 27000\r\n    suggested_price: 55000\r\n    visible_start_sale_price: null\r\n    stock: 144\r\n    supplier_id: 10581\r\n    categories[1]: Salud\r\n    gallery[1]{urlS3}:\r\n      \"https://d39ru7awumhhs2.cloudfront.net/colombia/products/2022974/178077340924.png\"\r\n    variations[0]:\r\ncount: 1\r\ncurrency: COP\r\n"
 
+func TestMCPKeepsLongDescriptionForExactProduct(t *testing.T) {
+	raw := []byte(`{"items":[{"id":41,"name":"Otro","description":"99 cm"},{"id":42,"name":"Pizarra","description":"Pizarra de acrílico","description_long":"<h3>Medidas</h3><p>30&nbsp;&times; 20 cm</p><style>estilo</style>"}]}`)
+	p, err := parseProductMCP(raw, "42")
+	if err != nil || p.Details != "Medidas\n30 × 20 cm\n\nPizarra de acrílico" {
+		t.Fatalf("ficha Dropi: %q, %v", p.Details, err)
+	}
+}
+
 func TestToonProduct(t *testing.T) {
 	b, ok := toonToJSON(toonProduct)
 	if !ok {

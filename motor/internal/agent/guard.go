@@ -16,7 +16,17 @@ var (
 	claimRe    = regexp.MustCompile(`(?i)(pedido|compra|orden)[^.!?\n]{0,30}(qued[oó]|est[aá]|ha quedado|fue|ya est[aá])[^.!?\n]{0,20}(confirmad|registrad|listo|aprobad)|(confirm[eé]|registr[eé]) (tu|su) (pedido|compra)|ya (confirm|registr)[eé]`)
 	negationRe = regexp.MustCompile(`(?i)\b(no|nunca|ni|todav[ií]a no|a[uú]n no|cancelad\w*|rechazad\w*)\b`)
 	yesRe      = regexp.MustCompile(`^(s[ií]+s*|sisas?|sip|claro|correcto|confirmo|confirmado|de una|dale|listo|ok|okay|perfecto|todo bien|todo correcto|as[ií] es|exacto|vale|obvio|por supuesto)( .*)?$`)
+	volumeAsk  = regexp.MustCompile(`(?i)(?:cu[aá]nto|precio|combo|descuento|cotiza)[^\d\n]{0,50}\b(?:[2-9]|[1-9]\d{1,7}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b`)
+	moneyText  = regexp.MustCompile(`(?i)\$\s*\d|\b\d[.,]\d{3}\b|\b\d+\s*(?:mil|pesos|cop)\b`)
 )
+
+func unverifiedVolumePrice(history []store.Message, content string, called map[string]bool) bool {
+	if len(history) == 0 || called["cotizar_volumen"] || called["guardar_datos_pedido"] || called["consultar_envio"] || !moneyText.MatchString(content) {
+		return false
+	}
+	last := history[len(history)-1]
+	return volumeAsk.MatchString(quantityMoney.ReplaceAllString(customerWrittenText(last.Body), " importe ")) || volumeAsk.MatchString(quantityMoney.ReplaceAllString(last.Transcript, " importe "))
+}
 
 const nudgeStall = "[Aviso interno del sistema, el cliente no lo ve] Dijiste que ibas a verificar algo pero no hiciste nada. No hay nada que esperar: usa ahora la herramienta que corresponda (por ejemplo confirmar_pedido si el cliente ya dijo que sí al resumen) o responde directamente al cliente con la información que ya tienes. No anuncies acciones: hazlas."
 const nudgeClaim = "[Aviso interno del sistema, el cliente no lo ve] Afirmaste que el pedido quedó confirmado o registrado, pero no llamaste a confirmar_pedido, así que NO lo está. Si el cliente ya dijo que sí al resumen, llama confirmar_pedido ahora y luego responde según lo que devuelva. Si no, no afirmes nada que no hayas hecho."

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/config"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
@@ -34,6 +35,7 @@ func (s *Server) settingsRoutes(api *http.ServeMux) {
 	api.HandleFunc("PUT /api/ajustes/wompi", s.putWompi)
 	api.HandleFunc("DELETE /api/ajustes/wompi", s.delWompi)
 	api.HandleFunc("POST /api/whatsapp/probar", s.testWhatsApp)
+	api.HandleFunc("POST /api/whatsapp/asistencia/probar", s.testOwnerNotice)
 	api.HandleFunc("POST /api/whatsapp/conectar", s.connectWhatsApp)
 	api.HandleFunc("GET /api/whatsapp/estado", s.whatsappStatus)
 	api.HandleFunc("POST /api/wompi/probar", s.testWompi)
@@ -43,9 +45,39 @@ func (s *Server) settingsRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/ia/proveedores/{pid}/activar", s.activateProvider)
 	api.HandleFunc("POST /api/ia/probar", s.testProvider)
 	api.HandleFunc("POST /api/ia/modelos", s.listModels)
+	api.HandleFunc("PUT /api/ia/audio", s.putAudioProvider)
 	s.dropiRoutes(api)
 	s.hunterRoutes(api)
 	s.ngrokRoutes(api)
+}
+
+func (s *Server) testOwnerNotice(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), hub.TestTimeout)
+	defer cancel()
+	if _, err := s.Engine.TestOwnerNotice(ctx); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) putAudioProvider(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProviderID *string `json:"proveedor"`
+	}
+	if err := readJSON(r, &in); err != nil || in.ProviderID == nil {
+		writeErr(w, errors.New("selecciona un proveedor de audio o desactiva la transcripción"))
+		return
+	}
+	if s.update(w, r, func(st *settings.Settings) error {
+		st.IA.AudioProviderID = strings.TrimSpace(*in.ProviderID)
+		if _, ok := st.IA.AudioProvider(); st.IA.AudioProviderID != "" && !ok {
+			return errors.New("selecciona DeepSeek u OpenAI con una clave de su API oficial")
+		}
+		return nil
+	}) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}
 }
 
 // origin is the scheme://host the browser used, to show webhook URLs when no
@@ -84,6 +116,10 @@ func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
 		if err := readJSON(r, &n); err != nil {
 			return errors.New("los datos enviados no son válidos")
 		}
+		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
+		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
+			n.Conversacion.SeguimientoDesde = time.Now().UTC()
+		}
 		st.Negocio = n
 		return nil
 	})
@@ -116,9 +152,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 		newToken = st.General.AdminToken
 		return nil
 	}) {
+		setPanelSession(w, r, newToken)
 		writeJSON(w, 200, map[string]any{"ok": true, "token_cambiado": in.Token != "" || in.RemoveToken})
 	}
-	_ = newToken
 }
 
 type waIn struct {
