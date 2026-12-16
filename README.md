@@ -96,3 +96,16 @@ Cubren las reglas de zona y rentabilidad, la firma de Wompi y WhatsApp, el clien
 secretos enmascarados, el catalogo multiproducto, el acceso local sin token y el flujo de venta
 completo (contraentrega en Medellín, anticipo en zona lejana, zona roja, Yo tomo, escalamiento, mensajes agrupados
 y cambios después de confirmar).
+
+## Panel como PWA (diseño neumórfico mate)
+
+El panel (`motor/internal/api/web`) es una PWA móvil primero con soporte completo para PC.
+
+- **Tokens y componentes**: todo sale de variables CSS en `styles.css` (claro `#f4f3ef`, oscuro `#0d1017`; acento `#2547a8` / `#4f73e8`). Tipografías Barlow y JetBrains Mono locales (`/fonts`), sin CDN.
+- **Navegación**: barra inferior con icono y texto en móvil, Laia fija junto a ella (versión compacta en el chat inmersivo), barra lateral en PC, riel lateral con el teléfono girado.
+- **Paneles**: panel inferior en móvil (cierre accesible, devuelve el foco al abrirlo, respeta áreas seguras y teclado) y popover junto al control para elecciones rápidas.
+- **Instalación**: `manifest.webmanifest` con iconos normales y maskable, `start_url` y `scope` `/`, modo `standalone`.
+- **Sin conexión**: `service-worker.js` guarda solo el armazón (HTML, JS, CSS, fuentes, iconos). Nunca guarda `/api`, `/media`, `/webhook` ni el flujo en vivo, así que ningún dato privado queda en caché. Sin internet se puede abrir la app y leer lo ya cargado; enviar, aprobar y guardar necesitan conexión, y el panel lo avisa.
+- **Actualizaciones**: una versión nueva muestra un aviso y se instala solo cuando la persona lo pide; si hay texto sin enviar, no recarga.
+- **HTTPS**: el service worker y la instalación exigen HTTPS (o `localhost`) en producción.
+- **Pendiente**: no se probó en dispositivos Android ni iOS reales, solo en Chromium con emulación táctil.
