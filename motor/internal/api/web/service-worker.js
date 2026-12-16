@@ -5,10 +5,10 @@
 //   (así no se interrumpe una tarea ni se pierden borradores).
 'use strict';
 
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = 'dropshipper-shell-' + VERSION;
 const SHELL = [
-  '/', '/index.html', '/offline.html', '/manifest.webmanifest',
+  '/', '/offline.html', '/manifest.webmanifest',
   '/styles.css', '/theme.js', '/ui.js', '/app.js', '/views.js', '/productos.js', '/cazador.js',
   '/conexiones.js', '/envios.js', '/ajustes.js', '/assistant.js', '/boot.js',
   '/icon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png',
@@ -53,8 +53,9 @@ self.addEventListener('fetch', (event) => {
         return await fetch(request);
       } catch (_) {
         const cache = await caches.open(SHELL_CACHE);
+        // '/' se guarda directo (/index.html es una redirección y el navegador no la sirve en navegación).
         if (url.pathname === '/' || url.pathname === '/index.html') {
-          return (await cache.match('/index.html')) || (await cache.match('/offline.html'));
+          return (await cache.match('/')) || (await cache.match('/offline.html'));
         }
         return (await cache.match('/offline.html')) || Response.error();
       }

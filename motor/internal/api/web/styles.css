@@ -435,7 +435,7 @@ details[open] > summary { color: var(--text); }
 .pop button.hot { box-shadow: var(--sink-sm); background: var(--inset); color: var(--accent); }
 .pop-value { position: fixed; z-index: 72; min-width: 120px; padding: 10px 16px; border-radius: 18px; background: var(--surface); box-shadow: var(--raise-md); color: var(--accent); font: 700 15px var(--font-ui); text-align: center; pointer-events: none; }
 .pop-value[hidden] { display: none; }
-.period-trigger { gap: 8px; touch-action: manipulation; -webkit-touch-callout: none; user-select: none; white-space: nowrap; }
+.period-trigger { gap: 8px; touch-action: none; -webkit-touch-callout: none; user-select: none; white-space: nowrap; }
 .period-trigger[aria-expanded="true"] { box-shadow: var(--sink-sm); }
 
 
