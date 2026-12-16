@@ -100,6 +100,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
   database: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
 };
 const ic = (name, size) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"${size ? ` style="width:${size}px;height:${size}px"` : ''}>${ICONS[name] || ICONS.info}</svg>`;
@@ -236,21 +237,30 @@ function route() {
 }
 
 const mobileNavToggle = $('#mobileNavToggle');
-function setMobileNav(open) {
-  $('#nav').classList.toggle('expanded', open);
-  mobileNavToggle.setAttribute('aria-expanded', String(open));
-  mobileNavToggle.textContent = open ? 'Cerrar' : 'Más';
+// En móvil la barra inferior muestra los destinos principales; "Más" abre un panel con el resto.
+const NAV_MAIN = ['inicio', 'aprobaciones', 'chats', 'pedidos'];
+function openNavSheet() {
+  const links = $$('#nav a').filter((a) => !NAV_MAIN.includes(a.dataset.view));
+  const item = (a) => `<a href="${a.getAttribute('href')}" data-sheet-link${a.dataset.view === S.view ? ' aria-current="page"' : ''}>${ic({ cazador: 'search', simulador: 'flask', productos: 'tag', envios: 'truck', conexiones: 'plug', ajustes: 'sliders' }[a.dataset.view] || 'info')}<span>${esc(a.querySelector('.nav-full-label')?.textContent || a.querySelector('span')?.textContent || '')}</span>${a.dataset.view === 'conexiones' && $('#badgeConn').textContent ? `<span class="badge" style="background:var(--warn)">${esc($('#badgeConn').textContent)}</span>` : ''}</a>`;
+  const first = links.filter((a) => ['cazador', 'simulador'].includes(a.dataset.view));
+  const conf = links.filter((a) => !['cazador', 'simulador'].includes(a.dataset.view));
+  const mode = window.Theme.mode();
+  openModal(`<h3>Más opciones</h3>
+    <nav class="nav-sheet" aria-label="Más destinos">
+      ${first.map(item).join('')}
+      <div class="nav-group">Configuración</div>
+      ${conf.map(item).join('')}
+      <div class="nav-group">Apariencia</div>
+      <div class="seg" role="group" aria-label="Tema">${[['light', 'Claro'], ['dark', 'Oscuro'], ['auto', 'Automático']].map(([k, l]) => `<button type="button" data-theme-set="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
+    </nav>`, false, mobileNavToggle);
+  $$('#modalBox [data-sheet-link]').forEach((a) => a.addEventListener('click', () => closeModal(false)));
+  $$('#modalBox [data-theme-set]').forEach((b) => b.addEventListener('click', () => {
+    window.Theme.set(b.dataset.themeSet);
+    $$('#modalBox [data-theme-set]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  mobileNavToggle.setAttribute('aria-expanded', 'true');
 }
-mobileNavToggle.onclick = () => setMobileNav(mobileNavToggle.getAttribute('aria-expanded') !== 'true');
-$('#nav').addEventListener('click', (event) => {
-  if (event.target.closest('a')) setMobileNav(false);
-});
-$('#nav').addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && mobileNavToggle.getAttribute('aria-expanded') === 'true') {
-    setMobileNav(false);
-    mobileNavToggle.focus();
-  }
-});
+mobileNavToggle.onclick = openNavSheet;
 
 function go() {
   const { view, arg } = route();
@@ -264,7 +274,8 @@ function go() {
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  mobileNavToggle.classList.toggle('active', !['inicio', 'productos', 'pedidos', 'chats'].includes(view));
+  mobileNavToggle.classList.toggle('active', !NAV_MAIN.includes(view));
+  if (!$('#modal').classList.contains('hidden') && $('#modalBox .nav-sheet')) closeModal(false);
   Promise.resolve(VIEWS[view](arg)).catch((err) => toast(err.message, true));
 }
 window.addEventListener('hashchange', go);
@@ -701,14 +712,27 @@ async function copyForDropi(o) {
 }
 
 // ---------- modal ----------
-function openModal(html, wide) {
+let modalOpener = null;
+function openModal(html, wide, opener) {
   stopModalMedia();
   window.panelAssistant?.clearProduct();
-  $('#modalBox').className = 'card modal-box' + (wide ? ' wide' : '');
-  $('#modalBox').innerHTML = html;
+  const box = $('#modalBox');
+  if ($('#modal').classList.contains('hidden')) modalOpener = opener || document.activeElement;
+  box.className = 'card modal-box' + (wide ? ' wide' : '');
+  box.innerHTML = `<span class="sheet-grab" aria-hidden="true"></span>
+    <button type="button" class="btn btn-close sheet-close" data-close aria-label="Cerrar panel" title="Cerrar">${ic('x')}</button>
+    <div class="sheet-body">${html}</div>`;
+  const h = $('h3', box);
+  if (h) { h.id = 'modalTitle'; box.setAttribute('aria-labelledby', 'modalTitle'); box.removeAttribute('aria-label'); }
+  else { box.removeAttribute('aria-labelledby'); box.setAttribute('aria-label', 'Panel'); }
   $('#modal').classList.remove('hidden');
-  $$('[data-close]', $('#modalBox')).forEach((b) => { b.onclick = closeModal; });
-  hydrateIcons($('#modalBox'));
+  document.body.classList.add('modal-open');
+  $$('[data-close]', box).forEach((b) => { b.onclick = () => closeModal(); });
+  hydrateIcons(box);
+  const body = $('.sheet-body', box);
+  body.scrollTop = 0;
+  const target = $('[autofocus]', box) || $('.sheet-close', box);
+  target.focus({ preventScroll: true });
 }
 function stopModalMedia() {
   const box = $('#modalBox');
@@ -723,13 +747,30 @@ function stopModalMedia() {
     delete el.dataset.previewSrc;
   });
 }
-function closeModal() {
+function closeModal(restore = true) {
+  const wasOpen = !$('#modal').classList.contains('hidden');
   stopModalMedia();
   $('#modal').classList.add('hidden');
+  document.body.classList.remove('modal-open');
   window.panelAssistant?.clearProduct();
+  mobileNavToggle.setAttribute('aria-expanded', 'false');
+  const back = modalOpener;
+  modalOpener = null;
+  if (wasOpen && restore && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
 }
 $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+// Tab no sale del panel mientras está abierto.
+document.addEventListener('keydown', (e) => {
+  if ($('#modal').classList.contains('hidden')) return;
+  if (e.key === 'Escape' && !document.querySelector('.pop')) { e.preventDefault(); closeModal(); return; }
+  if (e.key !== 'Tab') return;
+  const f = $$('#modalBox a[href], #modalBox button:not([disabled]), #modalBox input:not([disabled]):not([type=hidden]), #modalBox select:not([disabled]), #modalBox textarea:not([disabled]), #modalBox [tabindex]:not([tabindex="-1"])').filter((el) => el.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (!$('#modalBox').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 
 async function openEditOrder(o) {
   let offers = [];
@@ -780,11 +821,11 @@ async function renderPedidos() {
   const f = $('#orderFilter').value;
   const orders = await api('/api/pedidos' + (f ? '?estado=' + encodeURIComponent(f) : ''));
   $('#orderTable').innerHTML = `<thead><tr><th>#</th><th>Fecha</th><th>Cliente</th><th>Ciudad</th><th>Producto</th><th>Total</th><th>Pago</th><th>Estado</th><th>Guía</th></tr></thead>
-    <tbody>${orders.map((o) => `<tr data-id="${o.id}">
-      <td>${o.id}</td><td>${fmtTime(o.created_at)}</td><td>${esc(o.customer_name || contactLabel(o.phone))}</td><td>${esc(o.city)}</td>
-      <td>${esc(o.product_name || '-')} <span class="muted small">${esc(o.offer_label || '')}</span></td><td>${cop(o.total)}</td><td>${payTag(o.payment_policy)}</td><td>${statusTag(o.status)}</td><td>${esc(o.tracking_number || '')}</td>
+    <tbody>${orders.map((o) => `<tr data-id="${o.id}" tabindex="0" role="button" aria-label="Abrir pedido ${o.id}">
+      <td data-l="Pedido">${o.id}</td><td data-l="Fecha">${fmtTime(o.created_at)}</td><td data-l="Cliente">${esc(o.customer_name || contactLabel(o.phone))}</td><td data-l="Ciudad">${esc(o.city)}</td>
+      <td data-l="Producto">${esc(o.product_name || '-')} <span class="muted small">${esc(o.offer_label || '')}</span></td><td data-l="Total">${cop(o.total)}</td><td data-l="Pago">${payTag(o.payment_policy)}</td><td data-l="Estado">${statusTag(o.status)}</td><td data-l="Guía">${esc(o.tracking_number || '')}</td>
     </tr>`).join('') || '<tr><td colspan="9"><div class="empty">Sin pedidos</div></td></tr>'}</tbody>`;
-  $$('#orderTable tbody tr[data-id]').forEach((tr) => { tr.onclick = () => openOrderDetail(orders.find((o) => String(o.id) === tr.dataset.id)); });
+  $$('#orderTable tbody tr[data-id]').forEach((tr) => { const open = () => openOrderDetail(orders.find((o) => String(o.id) === tr.dataset.id)); tr.onclick = open; tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }; });
 }
 $('#orderCleanSim').addEventListener('click', async () => {
   if (!confirm('Se borran todos los pedidos que salieron del Simulador (los de WhatsApp reales no se tocan). ¿Seguro?')) return;

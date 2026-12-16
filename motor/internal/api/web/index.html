@@ -3,10 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#121a2c">
+  <meta name="theme-color" content="#f4f3ef">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Motor">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Dropshipper · Motor</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/barlow-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -42,11 +49,26 @@
       <a href="#envios" data-view="envios"><i data-ic="truck"></i><span>Envíos</span></a>
       <a href="#conexiones" data-view="conexiones"><i data-ic="plug"></i><span>Conexiones</span><span class="badge" id="badgeConn" style="background:var(--warn)"></span></a>
       <a href="#ajustes" data-view="ajustes"><i data-ic="sliders"></i><span>Ajustes</span></a>
-      <button id="mobileNavToggle" type="button" aria-expanded="false" aria-controls="nav">Más</button>
+      <button id="mobileNavToggle" type="button" aria-haspopup="dialog" aria-expanded="false"><i data-ic="grid"></i><span>Más</span></button>
     </nav>
-    <button class="theme-toggle" id="themeToggle" type="button" title="Cambiar tema"><span id="themeIcon"></span><span id="themeLabel">Tema</span></button>
-    <div class="sidebar-foot" id="liveDot"><i></i><span id="liveText">Sin conexión en vivo</span></div>
+    <div class="sidebar-foot theme-toggle-desktop"><button class="btn theme-toggle" id="themeToggle" type="button" title="Cambiar tema"><span id="themeIcon"></span><span id="themeLabel" class="theme-label">Tema</span></button></div>
   </aside>
+
+  <div class="workspace">
+  <header class="appbar">
+    <div class="appbar-brand"><img src="/icon.svg" alt=""><span>Dropshipper</span></div>
+    <a id="shipmentCorner" class="btn shipment-corner" href="#pedidos">
+      <i data-ic="truck"></i>
+      <span class="shipment-corner-text" role="status">
+        <strong>Estado de envío</strong>
+        <span id="shipmentCornerStatus">Consultando pedidos…</span>
+      </span>
+    </a>
+    <span class="appbar-spacer"></span>
+    <div class="live" id="liveDot" role="status"><i></i><span id="liveText">Sin conexión en vivo</span></div>
+  </header>
+  <div id="stripOffline" class="strip warn hidden" role="status"><i data-ic="alert"></i><div class="txt"><b>Sin conexión.</b> <span>Puedes leer lo que ya cargaste (copia anterior). Enviar mensajes, aprobar y guardar necesitan internet.</span></div></div>
+  <div id="stripUpdate" class="strip info hidden" role="status"><i data-ic="info"></i><div class="txt"><b>Hay una versión nueva.</b> <span id="stripUpdateText">Se instala cuando quieras; no pierdes nada de lo que escribes.</span></div><button class="btn small primary" id="stripUpdateBtn" type="button">Actualizar</button></div>
 
   <main id="main">
     <section id="view-inicio" class="view">
@@ -121,17 +143,11 @@
     <section id="view-conexiones" class="view"><div id="conexiones"></div></section>
     <section id="view-ajustes" class="view"><div id="ajustes"></div></section>
   </main>
-  <a id="shipmentCorner" class="btn shipment-corner" href="#pedidos">
-    <i data-ic="truck"></i>
-    <span class="shipment-corner-text" role="status">
-      <strong>Estado de envío</strong>
-      <span id="shipmentCornerStatus">Consultando pedidos…</span>
-    </span>
-  </a>
+  </div>
 </div>
 
-<div id="modal" class="modal hidden"><div id="modalBox" class="card modal-box"></div></div>
-<button id="assistantToggle" class="btn primary assistant-toggle hidden" type="button" aria-expanded="false" aria-controls="panelAssistant"><i data-ic="message"></i>Laia</button>
+<div id="modal" class="modal hidden" role="presentation"><div id="modalBox" class="card modal-box" role="dialog" aria-modal="true" aria-label="Panel"></div></div>
+<button id="assistantToggle" class="btn primary assistant-toggle hidden" type="button" aria-expanded="false" aria-controls="panelAssistant"><i data-ic="message"></i><span>Laia</span></button>
 <aside id="panelAssistant" class="card assistant-panel hidden" aria-labelledby="assistantTitle">
   <header class="assistant-header">
     <span class="assistant-avatar"><i data-ic="message"></i></span>
@@ -155,6 +171,7 @@
 </aside>
 <div id="toast" class="toast hidden"></div>
 
+<script src="/ui.js"></script>
 <script src="/app.js"></script>
 <script src="/views.js"></script>
 <script src="/productos.js"></script>
