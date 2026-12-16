@@ -183,6 +183,10 @@ main { flex: 1; min-height: 0; overflow: auto; padding: 8px calc(32px + var(--sa
 .item-top { display: flex; justify-content: space-between; gap: 8px; }
 .item-sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-contact-item { display: flex; align-items: center; gap: 12px; }
+.chat-contact-item .chat-contact-copy { min-width: 0; flex: 1; }
+.chat-contact-item .row { flex-wrap: nowrap; min-width: 0; } .chat-contact-item .row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-contact-item .row .small { white-space: nowrap; flex: none; }
+.chat-contact-item .row.gap { flex-wrap: wrap; } .chat-contact-item .row.gap .badge { flex: none; }
 .chat-contact-copy { min-width: 0; flex: 1; }
 .chat-contact-copy .row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-avatar { position: relative; width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--inset); box-shadow: var(--raise-xs); color: var(--text-2); font: 700 13px var(--font-num); }
