@@ -24,7 +24,7 @@ func TestWorkspaceUIAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"/saas/", "/saas/app.js", "/saas/money.js", "/saas/styles.css"} {
+	for _, p := range []string{"/saas/", "/saas/app.js", "/saas/operations.js", "/saas/money.js", "/saas/styles.css"} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "https://saas.example.test"+p, nil))
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
@@ -46,8 +46,8 @@ func TestWorkspaceUIAssets(t *testing.T) {
 // Optional end-to-end test uses a temporary registry and a loopback HTTPS
 // test server. Real Google is deliberately not contacted.
 func TestWorkspaceBrowser(t *testing.T) {
-	if os.Getenv("DS_BROWSER_TEST") != "1" {
-		t.Skip("set DS_BROWSER_TEST=1 and install Playwright/Chromium")
+	if os.Getenv("DS_BROWSER_TEST") != "1" && os.Getenv("DS_DOM_TEST") != "1" {
+		t.Skip("set DS_BROWSER_TEST=1 with Playwright/Chromium or DS_DOM_TEST=1 with jsdom")
 	}
 	ctx := context.Background()
 	r, err := tenancy.Open(filepath.Join(t.TempDir(), "registry.db"))
@@ -72,7 +72,11 @@ func TestWorkspaceBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler = s.Handler()
-	cmd := exec.Command("node", "testdata/workspace-browser.cjs")
+	script := "testdata/workspace-browser.cjs"
+	if os.Getenv("DS_DOM_TEST") == "1" {
+		script = "testdata/workspace-dom.cjs"
+	}
+	cmd := exec.Command("node", script)
 	cmd.Env = append(os.Environ(), "DS_TEST_ORIGIN="+server.URL, "DS_TEST_SESSION="+secret)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -10,10 +10,10 @@ async function api(path,method='GET',body){
   if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   const r=await fetch(path,options);
   if(r.status===401){signedOut();throw new Error('Inicia sesión nuevamente.')}
-  if(!r.ok){let m;try{m=(await r.json()).error}catch{}throw new Error(m||'No se pudo completar la operación.')}
+  if(!r.ok){let m;try{m=(await r.json()).error}catch{}throw Object.assign(new Error(m||'No se pudo completar la operación.'),{status:r.status})}
   return r.status===204?null:r.json();
 }
-function signedOut(){state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
+function signedOut(){resetOperations();visible('workspace-content',false);state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
 function path(w,item){return '/api/workspaces/'+encodeURIComponent(w.id)+'/catalog'+(item?'/'+encodeURIComponent(item):'')}
 function flagError(e){notice(e.message||'No se pudo completar la operación.',true)}
 async function loadWorkspaces(preferred){
@@ -23,17 +23,18 @@ async function loadWorkspaces(preferred){
   const select=$('business-select'),list=$('business-list');select.replaceChildren();list.replaceChildren();
   for(const w of ws){const option=node('option',w.nombre);option.value=w.id;select.append(option);
     const button=node('button',undefined,'business-choice');button.type='button';button.dataset.id=w.id;const info=node('span');info.append(node('strong',w.nombre),node('small',kinds[w.tipo]||w.tipo));button.append(info,node('span',w.moneda));button.addEventListener('click',()=>choose(w.id));list.append(button)}
-  if(!ws.length){state.active=null;state.generation++;visible('catalog',false);visible('no-business',true);select.disabled=true;return}
+  if(!ws.length){state.active=null;state.generation++;resetOperations();visible('workspace-content',false);visible('catalog',false);visible('no-business',true);select.disabled=true;return}
   select.disabled=false;choose(ws.some(w=>w.id===preferred)?preferred:ws[0].id);
 }
 function choose(id){
   const w=state.workspaces.find(w=>w.id===id);if(!w)return;
+  if(!canLeaveOperations()){if(state.active)$('business-select').value=state.active.id;return}resetOperations();
   state.active=w;state.offset=0;state.items=[];state.generation++;closeEditor();
   $('business-select').value=id;for(const b of $('business-list').children)b.setAttribute('aria-current',String(b.dataset.id===id));
   $('business-name').textContent=w.nombre;$('context').textContent=(kinds[w.tipo]||w.tipo)+' · '+w.moneda;
-  visible('no-business',false);visible('catalog',true);visible('new-item',w.rol==='owner');
+  visible('no-business',false);visible('workspace-content',true);setModule('catalog');visible('new-item',w.rol==='owner');
   $('catalog-list').replaceChildren(node('p','Cargando catálogo…','list-empty'));$('page-count').textContent='';$('page-number').textContent='';$('prev-page').disabled=true;$('next-page').disabled=true;
-  loadCatalog().catch(flagError);
+  loadCatalog().catch(e=>{if(state.active?.id===w.id&&operations.module==='catalog')flagError(e)});
 }
 async function loadCatalog(){
   const w=state.active;if(!w)return;
@@ -79,7 +80,7 @@ async function archiveItem(w,item,button){
   button.disabled=true;
   try{await api(path(w,item.id),'DELETE');if(state.active?.id===w.id){await loadCatalog();notice('Artículo archivado.')}}catch(e){flagError(e)}finally{button.disabled=false}
 }
-function showBusiness(){visible('business-form',true);$('business-form').elements.nombre.focus()}
+function showBusiness(){if(!canLeaveOperations())return;visible('business-form',true);$('business-form').elements.nombre.focus()}
 $('show-business').addEventListener('click',showBusiness);$('first-business').addEventListener('click',showBusiness);
 $('cancel-business').addEventListener('click',()=>{visible('business-form',false);$('business-form').reset()});
 $('business-select').addEventListener('change',e=>choose(e.target.value));
@@ -104,4 +105,5 @@ $('item-form').addEventListener('submit',async e=>{
 $('prev-page').addEventListener('click',()=>{state.offset=Math.max(0,state.offset-state.limit);loadCatalog().catch(flagError)});
 $('next-page').addEventListener('click',()=>{state.offset+=state.limit;loadCatalog().catch(flagError)});
 $('logout').addEventListener('click',async e=>{e.currentTarget.disabled=true;const b=e.currentTarget;try{await api('/auth/session','DELETE');signedOut();notice('Sesión cerrada.')}catch(err){flagError(err)}finally{b.disabled=false}});
+setupOperations();
 (async()=>{try{const u=await api('/auth/session');$('user-name').textContent=u.nombre||'Mi cuenta';visible('login',false);visible('account',true);visible('app',true);await loadWorkspaces()}catch(e){if(!$('login').hidden)return;flagError(e)}})();

@@ -66,3 +66,36 @@ aprobación del pedido, separación del historial de conversaciones, lógica de
 migración y privacidad, y compatibilidad con el Motor legado. No desplegar
 en producción sin las verificaciones de infraestructura, TLS, autenticación
 y la integración sobre main actualizado.
+
+## Interfaz de operación (/saas/)
+
+- En cada negocio se puede elegir Catálogo, Clientes y Pedidos. Los propietarios
+  crean, editan y archivan clientes; los miembros consultan. El teléfono opcional
+  exige formato internacional; no se envían comunicaciones.
+- Pedidos lista los borradores con cliente, fecha y total. El detalle conserva
+  los nombres y precios unitarios de los artículos guardados. El nombre de
+  cliente es el actual (incluye identificación de clientes archivados en el
+  detalle), no una instantánea histórica. Las listas tienen paginación.
+- El editor permite elegir cliente activo y artículos del catálogo (incluye
+  servicios), añadir hasta 50 líneas distintas y cantidades de 1 a 1000.
+  Los selectores cargan páginas de hasta 100 opciones. El total de pantalla es
+  estimado; el servidor recalcula y guarda los importes.
+- Si una respuesta de creación de pedido se pierde, se congela la solicitud y
+  se reintenta con la misma clave de idempotencia durante esa sesión. Si se
+  abandona el formulario, se avisa de revisar la lista antes de crear otro.
+  No se persisten datos personales ni claves en el almacenamiento del navegador.
+  No se reserva inventario ni se envía a Dropi, WhatsApp o pagos.
+- Al cambiar de negocio se limpian los datos de los formularios, listas y
+  detalles; las respuestas asíncronas antiguas no pueden mostrarse en otro
+  negocio. El cierre de sesión limpia el contenido. Los permisos de escritura
+  siguen siendo verificados en el servidor.
+
+Pruebas de interfaz con servidor HTTPS local y registro temporal de prueba,
+sin Google real:
+- Con Playwright y Chromium disponibles, `DS_BROWSER_TEST=1 go test -v ./internal/saasauth -run TestWorkspaceBrowser`.
+- Alternativa de integración DOM y API real, sin motor gráfico: instalar
+  `jsdom` en el entorno de pruebas y ejecutar
+  `DS_DOM_TEST=1 go test -v ./internal/saasauth -run TestWorkspaceBrowser`.
+  Cubre alta/edición/archivo de clientes, creación de borrador, respuesta
+  perdida/reintento idempotente, separación entre negocios, historial
+  archivado y cierre de sesión. No sustituye las pruebas visuales.

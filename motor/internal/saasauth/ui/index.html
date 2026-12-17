@@ -7,6 +7,7 @@
 <title>Dropshipper · Negocios</title>
 <link rel="stylesheet" href="/saas/styles.css">
 <script src="/saas/money.js" defer></script>
+<script src="/saas/operations.js" defer></script>
 <script src="/saas/app.js" defer></script>
 </head>
 <body>
@@ -34,8 +35,15 @@
 </aside>
 <section class="content">
 <div id="no-business" class="card empty" hidden><h1>Crea tu primer negocio</h1><p>Elige un nombre y si ofreces productos, servicios o ambos.</p><button id="first-business" class="primary" type="button">Crear negocio</button></div>
+<div id="workspace-content" hidden>
+<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1></div></div>
+<nav class="module-nav" aria-label="Módulos del negocio">
+<button type="button" data-module="catalog" aria-current="page">Catálogo</button>
+<button type="button" data-module="customers">Clientes</button>
+<button type="button" data-module="orders">Pedidos</button>
+</nav>
 <div id="catalog" hidden>
-<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1><p class="subheading">Catálogo</p></div><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
+<div class="module-heading"><h2>Catálogo</h2><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
 <div class="card" id="item-editor" hidden>
 <form id="item-form" method="post">
 <h2 id="editor-title">Nuevo artículo</h2>
@@ -53,6 +61,51 @@
 <div class="list-heading"><h2>Artículos activos</h2><span id="page-count"></span></div>
 <div id="catalog-list" aria-live="polite"></div>
 <nav class="pagination" aria-label="Páginas del catálogo"><button type="button" id="prev-page" class="quiet">Anterior</button><span id="page-number"></span><button type="button" id="next-page" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="customers" hidden>
+<div class="module-heading"><h2>Clientes</h2><button id="new-customer" type="button" class="primary">+ Nuevo cliente</button></div>
+<div class="card editor" id="customer-editor" hidden>
+<form id="customer-form" method="post">
+<h2 id="customer-editor-title">Nuevo cliente</h2>
+<div class="form-grid">
+<label class="wide">Nombre<input name="nombre" maxlength="120" required autocomplete="off"></label>
+<label>Correo (opcional)<input name="correo" type="email" maxlength="254" autocomplete="off"></label>
+<label>Teléfono (opcional)<input name="telefono" type="tel" pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+573001234567" autocomplete="off"><small>Incluye el código de país.</small></label>
+</div>
+<div class="actions"><button class="primary" type="submit">Guardar cliente</button><button id="cancel-customer" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Clientes activos</h2><span id="customer-count"></span></div>
+<div id="customer-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de clientes"><button type="button" id="customer-prev" class="quiet">Anterior</button><span id="customer-page"></span><button type="button" id="customer-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="orders" hidden>
+<div class="module-heading"><h2>Pedidos</h2><button id="new-order" type="button" class="primary">+ Nuevo pedido</button></div>
+<div id="order-editor" class="card editor" hidden>
+<form id="order-form" method="post">
+<h2>Nuevo pedido en borrador</h2>
+<p>Guarda el pedido sin enviarlo, cobrarlo ni reservar inventario.</p>
+<fieldset id="order-fields"><legend class="sr-only">Datos del pedido</legend>
+<label>Cliente<select name="cliente" required></select></label>
+<button id="more-customers" type="button" class="quiet small" hidden>Cargar más clientes</button>
+<div class="module-heading order-line-heading"><h3>Artículos</h3><button id="add-line" type="button" class="small">+ Añadir artículo</button></div>
+<div id="order-lines"></div>
+<button id="more-items" type="button" class="quiet small" hidden>Cargar más artículos</button>
+<p class="order-total"><span>Total estimado</span><strong id="order-total"></strong></p>
+<small>El servidor confirma el precio al guardar.</small>
+</fieldset>
+<div class="actions"><button id="save-order" class="primary" type="submit">Guardar borrador</button><button id="cancel-order" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div id="order-detail" class="card editor" hidden aria-live="polite"></div>
+<div class="card list-card">
+<div class="list-heading"><h2>Pedidos en borrador</h2><span id="order-count"></span></div>
+<div id="order-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de pedidos"><button type="button" id="order-prev" class="quiet">Anterior</button><span id="order-page"></span><button type="button" id="order-next" class="quiet">Siguiente</button></nav>
+</div>
 </div>
 </div>
 </section>

@@ -95,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /salud", func(w http.ResponseWriter, r *http.Request) { sendJSON(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /saas/{$}", workspaceAsset("index.html", "text/html; charset=utf-8"))
 	mux.HandleFunc("GET /saas/app.js", workspaceAsset("app.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /saas/operations.js", workspaceAsset("operations.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/money.js", workspaceAsset("money.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/styles.css", workspaceAsset("styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /auth/google/start", s.start)

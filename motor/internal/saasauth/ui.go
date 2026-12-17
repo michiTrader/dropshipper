@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-//go:embed ui/index.html ui/app.js ui/money.js ui/styles.css
+//go:embed ui/index.html ui/app.js ui/operations.js ui/money.js ui/styles.css
 var workspaceUI embed.FS
 
 func workspaceAsset(name, contentType string) http.HandlerFunc {

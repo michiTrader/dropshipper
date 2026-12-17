@@ -26,26 +26,27 @@ type OrderLine struct {
 	UnitPriceMinor int64  `json:"precio_unitario_unidades_menores"`
 }
 type DraftOrder struct {
-	ID         string `json:"id"`
-	CustomerID string `json:"cliente_id"`
-	Status     string `json:"estado"`
-	Currency   string `json:"moneda"`
-	TotalMinor int64  `json:"total_unidades_menores"`
-	CreatedAt  int64  `json:"creado_en"`
+	ID           string `json:"id"`
+	CustomerID   string `json:"cliente_id"`
+	CustomerName string `json:"cliente_nombre"`
+	Status       string `json:"estado"`
+	Currency     string `json:"moneda"`
+	TotalMinor   int64  `json:"total_unidades_menores"`
+	CreatedAt    int64  `json:"creado_en"`
 }
 type DraftOrderDetail struct {
 	DraftOrder
 	Lines []OrderLine `json:"articulos"`
 }
 
-const orderColumns = "id,customer_id,status,currency,total_minor,created_at"
+const orderColumns = "id,customer_id,(SELECT name FROM saas_customers c WHERE c.workspace_id=saas_orders.workspace_id AND c.id=saas_orders.customer_id),status,currency,total_minor,created_at"
 const maxDraftTotal int64 = 1000000000000000
 
 var ErrDraftConflict = errors.New("la solicitud ya se utilizó con otros datos")
 
 func scanOrder(row scanner) (DraftOrder, error) {
 	var o DraftOrder
-	err := row.Scan(&o.ID, &o.CustomerID, &o.Status, &o.Currency, &o.TotalMinor, &o.CreatedAt)
+	err := row.Scan(&o.ID, &o.CustomerID, &o.CustomerName, &o.Status, &o.Currency, &o.TotalMinor, &o.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DraftOrder{}, ErrNotFound
 	}
@@ -93,14 +94,15 @@ func (r *Registry) CreateDraftOrder(ctx context.Context, userID, workspaceID str
 	if !errors.Is(err, sql.ErrNoRows) {
 		return DraftOrderDetail{}, err
 	}
-	if _, err = scanCustomer(tx.QueryRowContext(ctx, "SELECT "+customerColumns+" FROM saas_customers WHERE workspace_id=? AND id=? AND archived_at IS NULL", workspaceID, in.CustomerID)); err != nil {
+	customer, err := scanCustomer(tx.QueryRowContext(ctx, "SELECT "+customerColumns+" FROM saas_customers WHERE workspace_id=? AND id=? AND archived_at IS NULL", workspaceID, in.CustomerID))
+	if err != nil {
 		return DraftOrderDetail{}, err
 	}
 	id, err := randomSecret()
 	if err != nil {
 		return DraftOrderDetail{}, err
 	}
-	o := DraftOrderDetail{DraftOrder: DraftOrder{ID: id, CustomerID: in.CustomerID, Status: "draft", Currency: w.Currency, CreatedAt: time.Now().Unix()}, Lines: []OrderLine{}}
+	o := DraftOrderDetail{DraftOrder: DraftOrder{ID: id, CustomerID: in.CustomerID, CustomerName: customer.Name, Status: "draft", Currency: w.Currency, CreatedAt: time.Now().Unix()}, Lines: []OrderLine{}}
 	seen := map[string]bool{}
 	for _, l := range in.Lines {
 		if l.ItemID == "" || seen[l.ItemID] || l.Quantity < 1 || l.Quantity > 1000 {

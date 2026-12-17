@@ -59,6 +59,13 @@ func TestOperationsMigrationMemberAndDatabaseBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if o.CustomerName != "Prueba" {
+		t.Fatalf("customer name missing from draft: %q", o.CustomerName)
+	}
+	listed, err := r.ListDraftOrders(ctx, a.ID, w.ID, 25, 0)
+	if err != nil || len(listed) != 1 || listed[0].CustomerName != "Prueba" {
+		t.Fatalf("customer name missing from list: %v %v", listed, err)
+	}
 	if _, err = r.GetCustomer(ctx, b.ID, w.ID, c.ID); err != nil {
 		t.Fatal(err)
 	}
