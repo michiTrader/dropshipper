@@ -109,6 +109,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /saas/inbox.js", workspaceAsset("inbox.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/money.js", workspaceAsset("money.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/styles.css", workspaceAsset("styles.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /saas/manifest.webmanifest", workspaceAsset("manifest.webmanifest", "application/manifest+json"))
+	mux.HandleFunc("GET /saas/sw.js", workspaceAsset("sw.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /saas/icon-192.png", workspaceAsset("icon-192.png", "image/png"))
+	mux.HandleFunc("GET /saas/icon-512.png", workspaceAsset("icon-512.png", "image/png"))
+	for _, weight := range []string{"400", "500", "600", "700"} {
+		font := "fonts/barlow-latin-" + weight + "-normal.woff2"
+		mux.HandleFunc("GET /saas/"+font, workspaceAsset(font, "font/woff2"))
+	}
+	mux.HandleFunc("GET /saas/fonts/OFL-Barlow.txt", workspaceAsset("fonts/OFL-Barlow.txt", "text/plain; charset=utf-8"))
 	mux.HandleFunc("GET /auth/method", s.authMethod)
 	mux.HandleFunc("POST /auth/pilot", s.loginPilot)
 	mux.HandleFunc("GET /auth/google/start", s.start)
@@ -141,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/workspaces/{id}/assistant", s.saveAssistant)
 	mux.HandleFunc("GET /api/workspaces/{id}/conversations", s.listConversations)
 	mux.HandleFunc("GET /api/workspaces/{id}/conversations/{conversation}/messages", s.listConversationMessages)
+	mux.HandleFunc("GET /api/workspaces/{id}/conversations/{conversation}/draft", s.replyDraft)
+	mux.HandleFunc("PUT /api/workspaces/{id}/conversations/{conversation}/draft", s.replyDraft)
+	mux.HandleFunc("DELETE /api/workspaces/{id}/conversations/{conversation}/draft", s.replyDraft)
 	mux.HandleFunc("GET /webhooks/whatsapp", s.webhookChallenge)
 	mux.HandleFunc("POST /webhooks/whatsapp", s.webhookReceive)
 	mux.HandleFunc("POST /api/workspaces/{id}/whatsapp-connections/{connection}/web", s.startWebLink)

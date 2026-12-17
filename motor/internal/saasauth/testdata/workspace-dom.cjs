@@ -26,12 +26,17 @@ async function main(){
   w.addEventListener('error',e=>errors.push(e.message));w.confirm=()=>true;
   // Synthetic inbox responses exercise the UI independently of provider events.
   // All other requests, including the empty second business, use the real API.
-  let fixtureWorkspace='',holdNextInbox=false,resolveInbox=null;
+  let fixtureWorkspace='',holdNextInbox=false,resolveInbox=null,replyDraft='';
   const fakeInboxResponse=rows=>({status:200,ok:true,json:async()=>rows});
   const conversations=Array.from({length:26},(_,i)=>({id:'conv-'+i,conexion_id:'conn-'+i,numero:'+12025550101',nombre_conexion:'Ventas editadas',remitente:'+1202555'+String(1000+i),ultimo_mensaje_en:1700000000-i,ultimo_mensaje:i===0?'Etiqueta <img src=x onerror=alert(1)>':'Mensaje '+i}));
   w.fetch=(path,options)=>{
     if(fixtureWorkspace&&path.startsWith('/api/workspaces/'+encodeURIComponent(fixtureWorkspace)+'/conversations')){
       const u=new URL(path,origin),offset=Number(u.searchParams.get('offset')),limit=Number(u.searchParams.get('limit'));
+      if(u.pathname.endsWith('/draft')){
+        if(options?.method==='PUT')replyDraft=JSON.parse(options.body).texto;
+        if(options?.method==='DELETE')replyDraft='';
+        return Promise.resolve(fakeInboxResponse({texto:replyDraft}));
+      }
       let rows=conversations;
       if(u.pathname.endsWith('/messages')){
         const id=u.pathname.split('/').at(-2);rows=Array.from({length:51},(_,i)=>({id:id+'-msg-'+i,tipo:i===1?'unsupported':'text',texto:i===0?'Texto <img src=x onerror=alert(1)>':'Mensaje '+id+' '+i,enviado_en:1700000000-i,recibido_en:1700000000-i}));
@@ -114,6 +119,14 @@ async function main(){
     el('inbox-list').querySelector('button').click();
     await until(()=>el('inbox-messages').querySelectorAll('article').length===50,'inbox messages first page');
     assert.equal(el('inbox-messages').querySelector('img'),null);assert(has('inbox-messages','Mensaje recibido sin vista previa disponible.'));
+    await until(()=>!el('reply-text').disabled,'draft editor ready');
+    fill('reply-draft','texto','Respuesta sintética');submit('reply-draft');
+    await until(()=>has('reply-status','Borrador guardado.'),'save draft');
+    assert.equal(replyDraft,'Respuesta sintética');click('inbox-close');
+    assert.equal(el('reply-text').value,'');el('inbox-list').querySelector('button').click();
+    await until(()=>el('reply-text').value==='Respuesta sintética','restore draft');
+    click('reply-clear');await until(()=>has('reply-status','Borrador eliminado.'),'delete draft');
+    await until(()=>el('inbox-messages').querySelectorAll('article').length===50,'restored messages');
     assert(has('inbox-messages','Texto <img'));assert(el('inbox-messages').lastElementChild.textContent.includes('Texto'));
     click('inbox-older');await until(()=>has('inbox-messages','Mensaje conv-0 50'),'inbox older message page');
     assert.equal(el('inbox-messages').querySelectorAll('article').length,1);

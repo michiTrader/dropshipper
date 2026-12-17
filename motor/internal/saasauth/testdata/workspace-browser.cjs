@@ -110,9 +110,15 @@ const assert = require('node:assert/strict');
     await page.getByRole('heading',{name:'Pizarra LED',exact:true}).waitFor();
     const first=await page.locator('#business-select').inputValue();
     const inboxRoute='**/api/workspaces/'+first+'/conversations**';
+    let draft='';
     await page.route(inboxRoute,async route=>{
-      if(route.request().method()!=='GET')return route.continue();
-      const u=new URL(route.request().url());
+      const u=new URL(route.request().url()),method=route.request().method();
+      if(u.pathname.endsWith('/draft')){
+        if(method==='PUT')draft=route.request().postDataJSON().texto;
+        if(method==='DELETE')draft='';
+        return route.fulfill({json:{texto:draft}})
+      }
+      if(method!=='GET')return route.continue();
       const rows=u.pathname.endsWith('/messages')
         ?[{id:'msg-2',tipo:'unsupported',texto:'',enviado_en:1700000001,recibido_en:1700000001},{id:'msg-1',tipo:'text',texto:'Hola, me interesa el producto. <img src=x>',enviado_en:1700000000,recibido_en:1700000000}]
         :[{id:'conv-1',conexion_id:'conn-1',numero:'+12025550101',nombre_conexion:'Ventas actualizadas',remitente:'+12025550104',ultimo_mensaje_en:1700000000,ultimo_mensaje:'Hola, me interesa el producto.'}];
@@ -122,6 +128,9 @@ const assert = require('node:assert/strict');
     await page.locator('#inbox-list .inbox-conversation').click();
     await page.locator('#inbox-messages article').first().waitFor();
     assert.equal(await page.locator('#inbox-messages img').count(),0);
+    await page.locator('#reply-text').fill('Borrador sintético');
+    await page.locator('#reply-save').click();
+    await page.locator('#reply-status').getByText('Borrador guardado.',{exact:false}).waitFor();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'mobile inbox overflow');
     if(process.env.DS_SCREEN_DIR)await page.screenshot({path:process.env.DS_SCREEN_DIR+'/inbox-mobile.png',fullPage:true});
     await page.locator('[data-module=assistant]').click();

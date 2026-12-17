@@ -129,6 +129,24 @@ func TestSignedInboxIsolation(t *testing.T) {
 	if strings.Contains(req("GET", base(b), "", sb, "", "", 200).Body.String(), "Mensaje demo A") {
 		t.Fatal("cross-workspace leak")
 	}
+	draft := base(a) + "/" + rows[0].ID + "/draft"
+	if w := req("GET", draft, "", sa, "", "", 200); !strings.Contains(w.Body.String(), `"texto":""`) {
+		t.Fatal("nonempty draft")
+	}
+	req("PUT", draft, `{"texto":"Respuesta demo"}`, sa, "", origin, 200)
+	if w := req("GET", draft, "", sa, "", "", 200); !strings.Contains(w.Body.String(), "Respuesta demo") {
+		t.Fatal("draft not persisted")
+	}
+	req("GET", draft, "", sb, "", "", 404)
+	req("PUT", draft, `{"texto":"intrusion"}`, sb, "", origin, 404)
+	req("GET", base(b)+"/"+rows[0].ID+"/draft", "", sb, "", "", 404)
+	req("PUT", draft, `{"texto":"bad"}`, sa, "", "", 403)
+	req("PUT", draft, `{"texto":"bad","send":true}`, sa, "", origin, 400)
+	req("PUT", draft, `{"texto":null}`, sa, "", origin, 400)
+	req("DELETE", draft, "", sa, "", origin, 200)
+	if w := req("GET", draft, "", sa, "", "", 200); !strings.Contains(w.Body.String(), `"texto":""`) {
+		t.Fatal("draft not cleared")
+	}
 	req("DELETE", "/api/workspaces/"+a.ID+"/whatsapp-connections/"+ca, "", sa, "", origin, 204)
 	z := body("12345", "wamid.after", "After disable")
 	req("POST", "/webhooks/whatsapp", z, "", sign(z), "", 200)

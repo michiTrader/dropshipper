@@ -119,3 +119,23 @@ $('pilot-login').addEventListener('submit',async e=>{
   visible('google-login',m.metodo==='google');visible('pilot-login',m.metodo==='pilot');
   const u=await api('/auth/session');await enterAccount(u)
 }catch(e){if(!$('login').hidden)return;flagError(e);visible('login',true)}})();
+
+// Installing the isolated SaaS never caches private data; legacy scope untouched.
+if('serviceWorker' in navigator && window.isSecureContext){
+  navigator.serviceWorker.register('/saas/sw.js',{scope:'/saas/'}).catch(()=>{});
+}
+
+// Only a visual preference is persisted, never business data or account keys.
+function applyTheme(dark){
+ document.documentElement.dataset.theme=dark?'dark':'light';
+ $('theme-toggle').textContent=dark?'Claro':'Oscuro';
+ $('theme-toggle').setAttribute('aria-pressed',String(dark));
+ document.querySelector('meta[name="theme-color"]').content=dark?'#0d1017':'#f4f3ef';
+}
+let dark=false;
+try{dark=localStorage.getItem('ds-saas-theme')==='dark'}catch{}
+applyTheme(dark);
+$('theme-toggle').addEventListener('click',()=>{
+ dark=!dark;applyTheme(dark);
+ try{localStorage.setItem('ds-saas-theme',dark?'dark':'light')}catch{}
+});

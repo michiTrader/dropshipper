@@ -128,3 +128,63 @@ fieldset{min-width:0;border:0;padding:0;margin:0}
 .assistant-updated{font-size:.85rem;margin:14px 0 0}
 #assistant-fields:disabled input,#assistant-fields:disabled select,#assistant-fields:disabled textarea{background:#f3f6f4;color:#314b41;opacity:1}
 #assistant-form .actions:has(>button[hidden]){display:none}
+
+/* Matte, softly raised surfaces shared with the original Dropshipper panel. */
+:root{font-family:Barlow,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1a1b1d;background:#f4f3ef;--accent:#2547a8;--border:rgba(26,27,29,.12);--muted:#62646a;--card:#f4f3ef}
+body{background:#f4f3ef;color:#1a1b1d}
+.top{background:#f4f3ef;border-color:var(--border)}
+.brand{color:#1a1b1d;letter-spacing:-.035em}
+.brand span,.eyeline{color:var(--accent)}
+.card{border:1px solid rgba(255,255,255,.65);border-radius:24px;background:var(--card);box-shadow:7px 7px 16px rgba(160,154,136,.28),-7px -7px 16px rgba(255,255,255,.85)}
+.sidebar{padding:24px}
+button,.login-link{border-color:transparent;border-radius:14px;background:#f4f3ef;color:#25272c;box-shadow:3px 3px 7px rgba(160,154,136,.3),-3px -3px 7px #fff}
+button:hover:not(:disabled),.login-link:hover{color:var(--accent)}
+.primary{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:3px 3px 7px rgba(37,71,168,.2)}
+.primary:hover:not(:disabled){background:#1c398d;color:#fff}
+.quiet{background:#f4f3ef}
+input,select,textarea{background:#eeede8;border-color:transparent;border-radius:14px;color:#1a1b1d;box-shadow:inset 2px 2px 5px rgba(160,154,136,.3),inset -2px -2px 5px #fff}
+label,.label{color:#3a3c41}
+.business-choice{background:#eeede8;box-shadow:none}
+.business-choice[aria-current=true]{background:rgba(37,71,168,.1);border-color:rgba(37,71,168,.25);color:#2547a8}
+.module-nav{gap:8px;overflow-x:auto;padding:6px 3px 12px}
+.module-nav button{flex:1 0 auto;box-shadow:none}
+.module-nav button[aria-current=page]{background:#eeede8;color:#2547a8;border-color:transparent;box-shadow:inset 2px 2px 5px rgba(160,154,136,.3),inset -2px -2px 5px #fff}
+.item .money{color:#1a1b1d}.item .pill{background:rgba(37,71,168,.08);border-color:rgba(37,71,168,.15);color:#2547a8}
+@media(max-width:760px){.card{border-radius:20px}.sidebar{padding:18px}.module-nav{scrollbar-width:thin}.module-nav button{min-width:max-content}}
+@font-face{font-family:Barlow;font-style:normal;font-weight:400;font-display:swap;src:url('/saas/fonts/barlow-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:Barlow;font-style:normal;font-weight:500;font-display:swap;src:url('/saas/fonts/barlow-latin-500-normal.woff2') format('woff2')}
+@font-face{font-family:Barlow;font-style:normal;font-weight:600;font-display:swap;src:url('/saas/fonts/barlow-latin-600-normal.woff2') format('woff2')}
+@font-face{font-family:Barlow;font-style:normal;font-weight:700;font-display:swap;src:url('/saas/fonts/barlow-latin-700-normal.woff2') format('woff2')}
+.brand{display:inline-flex;align-items:center;gap:9px;white-space:nowrap}.brand img{border-radius:10px;flex-shrink:0}.brand .brand-word{color:#1a1b1d;font-size:1.35rem;letter-spacing:-.025em;font-weight:700}.brand small{display:inline;color:var(--accent);font-weight:600;font-size:.72rem;margin-left:4px}
+#inbox-messages{background:#eeede8}
+#pilot-login button{margin-top:16px;width:100%}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline-color:var(--accent)}
+@media(max-width:760px){.module-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;overflow:visible}.module-nav button{min-width:0;padding:10px 3px;white-space:normal;font-size:.95rem;overflow-wrap:anywhere}}
+@media(max-width:340px){.module-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.draft-editor{padding:14px 18px;border-top:1px solid var(--border)}
+.draft-editor label{margin-top:0}
+.draft-editor p{margin:8px 0 0;font-size:.85rem}
+.draft-editor .actions{justify-content:flex-end;flex-wrap:wrap}
+.top-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+#theme-toggle{font-size:.85rem;padding:7px 10px;min-height:40px}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;background:#0d1017;color:#f2f4f9;--accent:#87a1ff;--border:#303541;--muted:#aeb9d1;--card:#171b25}
+:root[data-theme=dark] body,:root[data-theme=dark] .top{background:#0d1017;color:#f2f4f9}
+:root[data-theme=dark] .brand-word,:root[data-theme=dark] .item .money,:root[data-theme=dark] .order-total strong,:root[data-theme=dark] .inbox-message p{color:#f2f4f9}
+:root[data-theme=dark] .card{background:#171b25;border-color:#2b3244;box-shadow:6px 6px 18px #050608,-4px -4px 12px #202638}
+:root[data-theme=dark] button,:root[data-theme=dark] .login-link{color:#e6ebf8;background:#202638;box-shadow:3px 3px 8px #090b10,-2px -2px 5px #30394e;border-color:#2b3244}
+:root[data-theme=dark] .primary{background:#4260c3;color:#fff;border-color:#4260c3}
+:root[data-theme=dark] .primary:hover:not(:disabled){background:#5373dc;color:#fff}
+:root[data-theme=dark] label,:root[data-theme=dark] .label{color:#d8e0f3}
+:root[data-theme=dark] input,:root[data-theme=dark] select,:root[data-theme=dark] textarea,:root[data-theme=dark] #assistant-fields:disabled input,:root[data-theme=dark] #assistant-fields:disabled select,:root[data-theme=dark] #assistant-fields:disabled textarea,:root[data-theme=dark] #whatsapp-form input:disabled,:root[data-theme=dark] #whatsapp-form select:disabled{background:#10141d;color:#e5eafa;box-shadow:inset 3px 3px 6px #080b11,inset -2px -2px 4px #232a3c;border-color:#272e3e}
+:root[data-theme=dark] .business-choice[aria-current=true],:root[data-theme=dark] .module-nav button[aria-current=page],:root[data-theme=dark] .inbox-conversation[aria-current=true]{background:#25345d;color:#b3c5ff;border-color:#465b9f;box-shadow:inset 2px 2px 5px #101629}
+:root[data-theme=dark] .module-nav button{box-shadow:none;background:#171b25}
+:root[data-theme=dark] .item .pill{background:#25345d;color:#b3c5ff;border-color:#465b9f}
+:root[data-theme=dark] .archive,:root[data-theme=dark] .order-line button{color:#ffaaa1}
+:root[data-theme=dark] #inbox-messages{background:#10141d}
+:root[data-theme=dark] .inbox-message{background:#202638}
+:root[data-theme=dark] #notice{background:#153f32;color:#b2f1cd;border-color:#38765e}
+:root[data-theme=dark] #notice.error{background:#49282a;color:#ffbdba;border-color:#8c4f50}
+:root[data-theme=dark] #whatsapp-list .pill.pending{background:#48371c;color:#ffd48a;border-color:#755728}
+:root[data-theme=dark] #whatsapp-list .pill.disabled{background:#242b35;color:#bcc4cf;border-color:#424a58}
+@media(max-width:600px){.top-actions{gap:6px}.top-actions .account{gap:6px}.top-actions .account span{display:none}.top-actions #logout{font-size:.8rem;min-height:40px;padding:7px 10px}}

@@ -1,5 +1,5 @@
 'use strict';
-const inboxState={offset:0,messageOffset:0,listGeneration:0,messageGeneration:0,selected:null};
+const inboxState={offset:0,messageOffset:0,listGeneration:0,messageGeneration:0,selected:null,draftGeneration:0,draftBusy:false};
 const inboxPageSize=25, inboxMessagePageSize=50, inboxPageLimit=1000000;
 function inboxPath(w,id){return operationPath(w,'conversations',id)}
 function inboxCurrent(w,g){return operations.module==='conversations'&&operationCurrent(w,g)}
@@ -14,7 +14,7 @@ function inboxTime(timestamp){
 }
 function closeInboxDetail(focus=false){
   const id=inboxState.selected;
-  inboxState.selected=null;inboxState.messageOffset=0;inboxState.messageGeneration++;
+  resetReplyDraft();inboxState.selected=null;inboxState.messageOffset=0;inboxState.messageGeneration++;
   $('inbox-messages').replaceChildren();
   for(const el of ['inbox-sender','inbox-connection','inbox-message-page'])$(el).textContent='';
   $('inbox-newer').disabled=true;$('inbox-older').disabled=true;
@@ -67,7 +67,7 @@ function openInboxConversation(w,g,c){
   $('inbox-connection').textContent=(c.nombre_conexion||'WhatsApp')+' · '+c.numero;
   for(const b of $('inbox-list').querySelectorAll('button[data-conversation]'))if(b.dataset.conversation===c.id)b.setAttribute('aria-current','true');
   $('inbox-grid').classList.add('inbox-open');visible('inbox-detail',true);
-  $('inbox-sender').focus();notice();loadInboxMessages()
+  $('inbox-sender').focus();notice();loadInboxMessages();loadReplyDraft()
 }
 async function loadInboxMessages(){
   const w=state.active,id=inboxState.selected;if(!w||!id||operations.module!=='conversations')return;
@@ -100,6 +100,8 @@ async function loadInboxMessages(){
   }
 }
 function setupInbox(){
+  $('reply-draft').addEventListener('submit',e=>{e.preventDefault();saveReplyDraft(false)});
+  $('reply-clear').addEventListener('click',()=>{if(confirm('¿Eliminar el borrador guardado?'))saveReplyDraft(true)});
   $('inbox-refresh').addEventListener('click',()=>{inboxState.offset=0;notice();loadInbox()});
   $('inbox-close').addEventListener('click',()=>closeInboxDetail(true));
   for(const [suffix,delta] of [['prev',-1],['next',1]])$('inbox-'+suffix).addEventListener('click',()=>{
@@ -110,4 +112,36 @@ function setupInbox(){
     if(operations.module!=='conversations'||!inboxState.selected)return;
     inboxState.messageOffset=Math.max(0,inboxState.messageOffset+delta*inboxMessagePageSize);notice();loadInboxMessages()
   })
+}
+
+function resetReplyDraft(){
+ inboxState.draftGeneration++;inboxState.draftBusy=false;$('reply-draft').reset();$('reply-status').textContent='';
+ for(const id of ['reply-text','reply-save','reply-clear'])$(id).disabled=true;
+}
+function replyControls(w,enabled){
+ for(const id of ['reply-text','reply-save','reply-clear'])$(id).disabled=!enabled||w.rol!=='owner';
+}
+async function loadReplyDraft(){
+ const w=state.active,id=inboxState.selected,g=operations.generation,m=++inboxState.draftGeneration;
+ if(!w||!id||!inboxCurrent(w,g))return;
+ const current=()=>inboxCurrent(w,g)&&id===inboxState.selected&&m===inboxState.draftGeneration;
+ $('reply-status').textContent='Cargando borrador…';replyControls(w,false);
+ try{
+  const d=await api(inboxPath(w,id)+'/draft');if(!current())return;
+  if(typeof d.texto!=='string')throw Error('Borrador no disponible');
+  $('reply-text').value=d.texto;$('reply-status').textContent=w.rol==='owner'?'':'Sólo lectura';replyControls(w,true)
+ }catch(e){if(current())$('reply-status').textContent='No se pudo cargar el borrador.'}
+}
+async function saveReplyDraft(clear){
+ const w=state.active,id=inboxState.selected,g=operations.generation,m=inboxState.draftGeneration;
+ if(!w||w.rol!=='owner'||!id||!inboxCurrent(w,g)||inboxState.draftBusy||$('reply-text').disabled)return;
+ const current=()=>inboxCurrent(w,g)&&id===inboxState.selected&&m===inboxState.draftGeneration;
+ const texto=$('reply-text').value;inboxState.draftBusy=true;replyControls(w,false);
+ try{
+  const r=await api(inboxPath(w,id)+'/draft',clear?'DELETE':'PUT',clear?undefined:{texto});
+  if(!current())return;
+  if(typeof r.texto!=='string')throw Error('Respuesta de borrador inválida');
+  $('reply-text').value=r.texto;$('reply-status').textContent=clear?'Borrador eliminado.':'Borrador guardado. No se envió ningún mensaje.'
+ }catch(e){if(current())$('reply-status').textContent='No se pudo guardar el borrador.'}
+ finally{if(current()){inboxState.draftBusy=false;replyControls(w,true)}}
 }

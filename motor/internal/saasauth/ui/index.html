@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f3ef">
+<link rel="manifest" href="/saas/manifest.webmanifest">
+<link rel="icon" href="/saas/icon-192.png">
+<link rel="apple-touch-icon" href="/saas/icon-192.png">
 <title>Dropshipper · Negocios</title>
 <link rel="stylesheet" href="/saas/styles.css">
 <script src="/saas/money.js" defer></script>
@@ -14,7 +18,7 @@
 <script src="/saas/app.js" defer></script>
 </head>
 <body>
-<header class="top"><a class="brand" href="/saas/">Dropshipper<span> SaaS</span></a><div class="account" id="account" hidden><span id="user-name"></span><button id="logout" type="button" class="quiet">Cerrar sesión</button></div></header>
+<header class="top"><a class="brand" href="/saas/"><img src="/saas/icon-192.png" alt="" width="35" height="35"><span class="brand-word">Dropshipper<small>SaaS</small></span></a><div class="top-actions"><button id="theme-toggle" type="button" class="quiet" aria-label="Cambiar tema" aria-pressed="false">Oscuro</button><div class="account" id="account" hidden><span id="user-name"></span><button id="logout" type="button" class="quiet">Cerrar sesión</button></div></div></header>
 <main>
 <p id="notice" role="status" aria-live="polite" hidden></p>
 <section id="login" class="login card" hidden>
@@ -153,7 +157,7 @@
 </div>
 <div id="conversations" hidden>
 <div class="module-heading"><h2>Conversaciones</h2><button id="inbox-refresh" type="button" class="quiet">Actualizar</button></div>
-<p class="inbox-help">Consulta los mensajes recibidos por las conexiones verificadas de este negocio. La respuesta desde esta bandeja aún no está habilitada.</p>
+<p class="inbox-help">Consulta los mensajes recibidos por las conexiones verificadas de este negocio. Puedes guardar borradores privados; el envío aún no está habilitado.</p>
 <div id="inbox-grid" class="inbox-grid">
 <section class="card list-card" aria-label="Bandeja de conversaciones">
 <div class="list-heading"><h2>Recibidas</h2><span id="inbox-count"></span></div>
@@ -164,6 +168,12 @@
 <div class="list-heading inbox-detail-heading"><div><h2 id="inbox-sender" tabindex="-1"></h2><p id="inbox-connection"></p></div><button id="inbox-close" type="button" class="quiet">Cerrar</button></div>
 <div id="inbox-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
 <nav class="pagination" aria-label="Páginas de mensajes"><button id="inbox-newer" type="button" class="quiet">Más recientes</button><span id="inbox-message-page"></span><button id="inbox-older" type="button" class="quiet">Más antiguos</button></nav>
+<form id="reply-draft" method="post" class="draft-editor">
+<label for="reply-text">Borrador privado (no se envía)</label>
+<textarea id="reply-text" name="texto" rows="3" maxlength="4000" disabled></textarea>
+<p id="reply-status" role="status"></p>
+<div class="actions"><button id="reply-save" class="primary" type="submit" disabled>Guardar borrador</button><button id="reply-clear" type="button" class="quiet" disabled>Eliminar borrador</button></div>
+</form>
 </section>
 </div>
 </div>

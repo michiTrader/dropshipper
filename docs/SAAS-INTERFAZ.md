@@ -52,3 +52,26 @@ negocio, crea producto y servicio, edita, archiva y cierra sesión. Comprueba
 que no haya desbordamiento horizontal en vistas móvil/escritorio. Esta
 prueba quedó pendiente de ejecución en el entorno inicial por falta de
 Chromium y bloqueo de la descarga; no se afirma validación visual.
+
+## Evolución del piloto: diseño compartido, PWA y borradores
+
+La UI de /saas/ recupera la paleta cálida, acento cobalto, relieve mate,
+tipografía Barlow (archivos y licencia copiados del panel propio), icono,
+tema claro/oscuro y navegación responsive del rediseño original. No carga
+el JS ni las rutas de datos del Motor legado. El tema es la única preferencia
+persistida en localStorage, nunca credenciales ni datos comerciales.
+
+Manifest, iconos y service worker acotado a /saas/. No se registra un
+service worker global y no se guarda contenido en Cache Storage; navegación
+sólo por red y página genérica si no hay conexión. Instalación real en Safari
+iOS/Android/PC pendiente; requiere navegador compatible y HTTPS.
+
+Migración v9: borradores privados por negocio y conversación (GET/PUT/DELETE
+en /api/workspaces/{id}/conversations/{conversation}/draft), miembros consultan
+y propietarios modifican. Guardado explícito del texto, borrado y aislamiento
+en el servidor. No hay envío, generación IA ni cola saliente; dos ediciones
+simultáneas de la misma conversación conservan la última escritura.
+El navegador limpia borradores al cambiar de negocio o cerrar sesión,
+sin caché privada. Validación con HTTP y DOM de datos sintéticos.
+No migrar ni activar el WhatsApp real. Al actualizar el piloto, el reinicio
+revoca la sesión de propietario pero conserva el registro SQLite de negocios.
