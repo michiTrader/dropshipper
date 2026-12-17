@@ -1,0 +1,29 @@
+[Unit]
+Description=Dropshipper SaaS account registry (isolated from Motor)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dropshipper-auth
+Group=dropshipper-auth
+WorkingDirectory=/opt/dropshipper-auth
+EnvironmentFile=/etc/dropshipper/auth.env
+StateDirectory=dropshipper-auth
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/env SAAS_REGISTRY_PATH=/var/lib/dropshipper-auth/registry.db /opt/dropshipper-auth/saas-auth
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

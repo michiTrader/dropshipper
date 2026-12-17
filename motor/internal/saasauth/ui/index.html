@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f3ef">
+<link rel="manifest" href="/saas/manifest.webmanifest">
+<link rel="icon" href="/saas/icon-192.png">
+<link rel="apple-touch-icon" href="/saas/icon-192.png">
+<title>Dropshipper · Negocios</title>
+<link rel="stylesheet" href="/saas/styles.css">
+<script src="/saas/money.js" defer></script>
+<script src="/saas/operations.js" defer></script>
+<script src="/saas/whatsapp.js" defer></script>
+<script src="/saas/inbox.js" defer></script>
+<script src="/saas/assistant.js" defer></script>
+<script src="/saas/app.js" defer></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="/saas/"><img src="/saas/icon-192.png" alt="" width="35" height="35"><span class="brand-word">Dropshipper<small>SaaS</small></span></a><div class="top-actions"><button id="theme-toggle" type="button" class="quiet" aria-label="Cambiar tema" aria-pressed="false">Oscuro</button><div class="account" id="account" hidden><span id="user-name"></span><button id="logout" type="button" class="quiet">Cerrar sesión</button></div></div></header>
+<main>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+<section id="login" class="login card" hidden>
+<h1>Tu negocio, en un solo lugar</h1>
+<p>Inicia sesión para gestionar tus negocios y sus catálogos.</p>
+<a id="google-login" class="primary login-link" href="/auth/google/start" hidden>Continuar con Google</a>
+<form id="pilot-login" method="post" hidden>
+<label>Clave de acceso privada<input name="clave" type="password" maxlength="64" minlength="64" pattern="[0-9a-f]{64}" autocomplete="current-password" required></label>
+<button class="primary" type="submit">Iniciar sesión</button>
+</form>
+</section>
+<div id="app" class="workspace" hidden>
+<aside class="card sidebar">
+<div class="side-heading"><h2>Mis negocios</h2><button id="show-business" class="small" type="button">+ Crear</button></div>
+<label for="business-select" class="label">Negocio activo</label>
+<select id="business-select" aria-label="Negocio activo"></select>
+<div id="business-list" class="business-list"></div>
+<form id="business-form" method="post" hidden>
+<h3>Nuevo negocio</h3>
+<label>Nombre<input name="nombre" maxlength="120" required></label>
+<label>Tipo<select name="tipo"><option value="products">Productos</option><option value="services">Servicios</option><option value="mixed">Productos y servicios</option></select></label>
+<label>Moneda<select name="moneda"><option value="COP">COP · Peso colombiano</option><option value="USD">USD · Dólar</option><option value="EUR">EUR · Euro</option><option value="MXN">MXN · Peso mexicano</option></select></label>
+<div class="actions"><button class="primary" type="submit">Crear negocio</button><button id="cancel-business" class="quiet" type="button">Cancelar</button></div>
+</form>
+</aside>
+<section class="content">
+<div id="no-business" class="card empty" hidden><h1>Crea tu primer negocio</h1><p>Elige un nombre y si ofreces productos, servicios o ambos.</p><button id="first-business" class="primary" type="button">Crear negocio</button></div>
+<div id="workspace-content" hidden>
+<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1></div></div>
+<nav class="module-nav" aria-label="Módulos del negocio">
+<button type="button" data-module="catalog" aria-current="page">Catálogo</button>
+<button type="button" data-module="customers">Clientes</button>
+<button type="button" data-module="orders">Pedidos</button>
+<button type="button" data-module="whatsapp">WhatsApp</button>
+<button type="button" data-module="conversations">Chats</button>
+<button type="button" data-module="assistant">Asistente</button>
+</nav>
+<div id="catalog" hidden>
+<div class="module-heading"><h2>Catálogo</h2><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
+<div class="card" id="item-editor" hidden>
+<form id="item-form" method="post">
+<h2 id="editor-title">Nuevo artículo</h2>
+<div class="form-grid">
+<label>Nombre<input name="nombre" maxlength="120" required></label>
+<label>Tipo<select name="tipo" required></select></label>
+<label class="wide">Descripción<textarea name="descripcion" maxlength="4000" rows="3"></textarea></label>
+<label>Precio <span id="price-currency"></span><input name="precio" inputmode="decimal" required autocomplete="off" aria-describedby="money-help"><small id="money-help">Sin separadores de miles; usa punto o coma para decimales.</small></label>
+<label id="stock-label">Existencias (opcional)<input name="existencias" type="number" min="0" max="1000000000" step="1" inputmode="numeric"></label>
+</div>
+<div class="actions"><button class="primary" type="submit">Guardar artículo</button><button id="cancel-item" class="quiet" type="button">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Artículos activos</h2><span id="page-count"></span></div>
+<div id="catalog-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas del catálogo"><button type="button" id="prev-page" class="quiet">Anterior</button><span id="page-number"></span><button type="button" id="next-page" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="customers" hidden>
+<div class="module-heading"><h2>Clientes</h2><button id="new-customer" type="button" class="primary">+ Nuevo cliente</button></div>
+<div class="card editor" id="customer-editor" hidden>
+<form id="customer-form" method="post">
+<h2 id="customer-editor-title">Nuevo cliente</h2>
+<div class="form-grid">
+<label class="wide">Nombre<input name="nombre" maxlength="120" required autocomplete="off"></label>
+<label>Correo (opcional)<input name="correo" type="email" maxlength="254" autocomplete="off"></label>
+<label>Teléfono (opcional)<input name="telefono" type="tel" pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+573001234567" autocomplete="off"><small>Incluye el código de país.</small></label>
+</div>
+<div class="actions"><button class="primary" type="submit">Guardar cliente</button><button id="cancel-customer" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Clientes activos</h2><span id="customer-count"></span></div>
+<div id="customer-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de clientes"><button type="button" id="customer-prev" class="quiet">Anterior</button><span id="customer-page"></span><button type="button" id="customer-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="orders" hidden>
+<div class="module-heading"><h2>Pedidos</h2><button id="new-order" type="button" class="primary">+ Nuevo pedido</button></div>
+<div id="order-editor" class="card editor" hidden>
+<form id="order-form" method="post">
+<h2>Nuevo pedido en borrador</h2>
+<p>Guarda el pedido sin enviarlo, cobrarlo ni reservar inventario.</p>
+<fieldset id="order-fields"><legend class="sr-only">Datos del pedido</legend>
+<label>Cliente<select name="cliente" required></select></label>
+<button id="more-customers" type="button" class="quiet small" hidden>Cargar más clientes</button>
+<div class="module-heading order-line-heading"><h3>Artículos</h3><button id="add-line" type="button" class="small">+ Añadir artículo</button></div>
+<div id="order-lines"></div>
+<button id="more-items" type="button" class="quiet small" hidden>Cargar más artículos</button>
+<p class="order-total"><span>Total estimado</span><strong id="order-total"></strong></p>
+<small>El servidor confirma el precio al guardar.</small>
+</fieldset>
+<div class="actions"><button id="save-order" class="primary" type="submit">Guardar borrador</button><button id="cancel-order" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div id="order-detail" class="card editor" hidden aria-live="polite"></div>
+<div class="card list-card">
+<div class="list-heading"><h2>Pedidos en borrador</h2><span id="order-count"></span></div>
+<div id="order-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de pedidos"><button type="button" id="order-prev" class="quiet">Anterior</button><span id="order-page"></span><button type="button" id="order-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="whatsapp" hidden>
+<div class="module-heading"><h2>WhatsApp</h2><button id="new-whatsapp" type="button" class="primary">+ Añadir número</button></div>
+<p class="whatsapp-help">Registra números de este negocio y verifica la identidad de la API oficial cuando esté habilitada. La vinculación por QR y la entrega de mensajes siguen pendientes.</p>
+<div class="card editor" id="whatsapp-editor" hidden>
+<form id="whatsapp-form" method="post">
+<h2 id="whatsapp-editor-title">Nuevo número</h2>
+<div class="form-grid">
+<label class="wide">Nombre de la conexión<input name="nombre" maxlength="120" placeholder="Ventas" required autocomplete="off"></label>
+<label>Teléfono<input name="telefono" type="tel" inputmode="tel" pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+573001234567" required autocomplete="off" aria-describedby="whatsapp-phone-help"><small id="whatsapp-phone-help">Incluye el código del país, sin espacios.</small></label>
+<label>Método de vinculación<select name="canal" required><option value="cloud_api">API oficial de WhatsApp</option><option value="web">WhatsApp Web (QR)</option></select></label>
+</div>
+<small id="whatsapp-immutable-help" hidden>El teléfono y el método no se pueden cambiar de una conexión registrada.</small>
+<div class="actions"><button class="primary" type="submit">Guardar número</button><button id="cancel-whatsapp" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card editor" id="cloud-editor" hidden>
+<form id="cloud-form" method="post" autocomplete="off">
+<h2>Verificar API oficial</h2>
+<p id="cloud-connection-name"></p>
+<p>Comprueba el número con el proveedor y cifra su credencial. No habilita el envío ni la recepción de mensajes.</p>
+<div class="form-grid">
+<label>ID del número de teléfono<input name="phone_number_id" inputmode="numeric" pattern="[1-9][0-9]{0,31}" maxlength="32" required autocomplete="off"></label>
+<label>Token de acceso<input name="access_token" type="password" maxlength="4096" required autocomplete="new-password"></label>
+</div>
+<small>El token nunca se vuelve a mostrar. Usa únicamente credenciales autorizadas de esta conexión.</small>
+<div class="actions"><button class="primary" type="submit">Verificar y guardar</button><button id="cancel-cloud" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Números registrados</h2><span id="whatsapp-count"></span></div>
+<div id="whatsapp-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de WhatsApp"><button type="button" id="whatsapp-prev" class="quiet">Anterior</button><span id="whatsapp-page"></span><button type="button" id="whatsapp-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="conversations" hidden>
+<div class="module-heading"><h2>Conversaciones</h2><button id="inbox-refresh" type="button" class="quiet">Actualizar</button></div>
+<p class="inbox-help">Consulta los mensajes recibidos por las conexiones verificadas de este negocio. Puedes guardar borradores privados; el envío aún no está habilitado.</p>
+<div id="inbox-grid" class="inbox-grid">
+<section class="card list-card" aria-label="Bandeja de conversaciones">
+<div class="list-heading"><h2>Recibidas</h2><span id="inbox-count"></span></div>
+<div id="inbox-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de conversaciones"><button type="button" id="inbox-prev" class="quiet">Anterior</button><span id="inbox-page"></span><button type="button" id="inbox-next" class="quiet">Siguiente</button></nav>
+</section>
+<section id="inbox-detail" class="card list-card" aria-label="Historial de mensajes" hidden>
+<div class="list-heading inbox-detail-heading"><div><h2 id="inbox-sender" tabindex="-1"></h2><p id="inbox-connection"></p></div><button id="inbox-close" type="button" class="quiet">Cerrar</button></div>
+<div id="inbox-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+<nav class="pagination" aria-label="Páginas de mensajes"><button id="inbox-newer" type="button" class="quiet">Más recientes</button><span id="inbox-message-page"></span><button id="inbox-older" type="button" class="quiet">Más antiguos</button></nav>
+<form id="reply-draft" method="post" class="draft-editor">
+<label for="reply-text">Borrador privado (no se envía)</label>
+<textarea id="reply-text" name="texto" rows="3" maxlength="4000" disabled></textarea>
+<p id="reply-status" role="status"></p>
+<div class="actions"><button id="reply-save" class="primary" type="submit" disabled>Guardar borrador</button><button id="reply-clear" type="button" class="quiet" disabled>Eliminar borrador</button></div>
+</form>
+</section>
+</div>
+</div>
+<div id="assistant" hidden>
+<div class="module-heading"><h2>Asistente</h2></div>
+<div id="assistant-loading" class="card" role="status" hidden></div>
+<div id="assistant-card" class="card editor" hidden>
+<form id="assistant-form" method="post" autocomplete="off">
+<h2>Configuración del negocio</h2>
+<p>Define cómo deberá responder el asistente de este negocio. Esta configuración se guarda, pero aún no genera respuestas ni envía mensajes.</p>
+<fieldset id="assistant-fields" disabled>
+<legend class="sr-only">Preferencias del asistente</legend>
+<div class="form-grid">
+<label>Nombre<input name="nombre" maxlength="80" required autocomplete="off"></label>
+<label>Estilo de respuesta<input name="tono" maxlength="200" required autocomplete="off"></label>
+<label class="wide">Instrucciones<textarea rows="6" name="instrucciones" maxlength="4000" placeholder="Reglas sobre atención, productos y pedidos. No incluyas contraseñas, claves ni datos de clientes."></textarea></label>
+<label class="wide">Modo futuro<select name="modo"><option value="manual">Manual · revisión antes del envío</option><option value="off">Desactivado</option></select><small>La automatización real continúa deshabilitada.</small></label>
+</div>
+</fieldset>
+<p id="assistant-updated" class="assistant-updated"></p>
+<p id="assistant-readonly" hidden>Solo los propietarios de este negocio pueden modificar el asistente.</p>
+<div class="actions"><button type="submit" class="primary" id="assistant-save" hidden>Guardar configuración</button></div>
+</form>
+</div>
+</div>
+</div>
+</section>
+</div>
+<noscript><p>Activa JavaScript para gestionar tus negocios.</p></noscript>
+</main>
+</body>
+</html>

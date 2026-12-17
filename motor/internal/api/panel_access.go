@@ -89,7 +89,14 @@ func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := s.Settings.AdminToken()
-	local := localPanelRequest(r)
+	if !s.cloudPanelRequest(w, r) {
+		return
+	}
+	if s.CloudPanelOrigin != "" && !strongCloudToken(token) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "acceso de nube no configurado"})
+		return
+	}
+	local := s.CloudPanelOrigin == "" && localPanelRequest(r)
 	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !local && (token == "" || (!s.validPanelSession(r, token) && subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1)) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
@@ -103,6 +110,9 @@ func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) panelLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.cloudPanelRequest(w, r) {
+		return
+	}
 	if !samePanelOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "cierra la sesión desde el panel"})
 		return

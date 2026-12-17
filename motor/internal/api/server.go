@@ -49,8 +49,10 @@ type Server struct {
 	Zones    *rules.ZoneRules
 	Shipping *shipping.Service
 	MediaDir string
-	Log      *log.Logger
-	Started  time.Time
+	// CloudPanelOrigin enables strict, single-owner cloud access. Empty preserves desktop behavior.
+	CloudPanelOrigin string
+	Log              *log.Logger
+	Started          time.Time
 
 	logins      mcpLogins // Dropi logins in progress
 	dropkiller  dropkillerConnection
@@ -125,7 +127,18 @@ func (s *Server) Handler() http.Handler {
 	// Static panel.
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("/", noCache(http.FileServerFS(sub)))
-	return logRequests(s.Log, mux)
+	if s.CloudPanelOrigin == "" {
+		return logRequests(s.Log, mux)
+	}
+	return logRequests(s.Log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.URL.Query().Has("token") {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "no envíes el token en la URL"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // ---------- auth & helpers ----------
@@ -158,6 +171,16 @@ func isLocal(r *http.Request) bool {
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		want := s.Settings.AdminToken()
+		if s.CloudPanelOrigin != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			if !s.cloudPanelRequest(w, r) {
+				return
+			}
+			if !strongCloudToken(want) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "acceso de nube no configurado"})
+				return
+			}
+		}
 		if want == "" {
 			if isLocal(r) {
 				next.ServeHTTP(w, r)
@@ -170,7 +193,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
+		if got == "" && s.CloudPanelOrigin == "" {
 			got = r.URL.Query().Get("token") // EventSource and <img> cannot set headers
 		}
 		if got == "" && s.validPanelSession(r, want) {

@@ -101,6 +101,10 @@ func serve(dir string, lg *log.Logger) error {
 	}
 	defer a.close()
 	cfg := a.cfg
+	cloudOrigin := os.Getenv("CLOUD_PANEL_ORIGIN")
+	if err := api.ValidateCloudPanel(cloudOrigin, cfg.BindHost, a.set.AdminToken()); err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, fmt.Sprint(cfg.Port)))
 	if err != nil {
 		return err
@@ -154,7 +158,7 @@ func serve(dir string, lg *log.Logger) error {
 	defer engine.Close()
 	srv := &api.Server{
 		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
-		MediaDir: mediaDir, Log: lg, Started: time.Now().UTC(),
+		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, Log: lg, Started: time.Now().UTC(),
 	}
 	sv.AfterAutoApproval = srv.ShipAutoApproved
 

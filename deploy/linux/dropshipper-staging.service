@@ -1,0 +1,35 @@
+[Unit]
+Description=Dropshipper Motor - private staging (test data only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dropshipper-staging
+Group=dropshipper-staging
+WorkingDirectory=/opt/dropshipper-staging
+EnvironmentFile=/etc/dropshipper/staging.env
+StateDirectory=dropshipper-staging
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/env BIND_HOST=127.0.0.1 PORT=18080 DATA_DIR=/var/lib/dropshipper-staging KNOWLEDGE_DIR=/opt/dropshipper-staging/knowledge NEGOCIO_FILE=/opt/dropshipper-staging/negocio.yaml /opt/dropshipper-staging/motor -dir /opt/dropshipper-staging servir
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Test sandbox only: no external connections. Verify BPF support on the VPS
+# before trusting this network policy. Never load live credentials here.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
