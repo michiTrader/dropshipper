@@ -223,9 +223,24 @@ func pathID(r *http.Request) (int64, error) {
 	return id, nil
 }
 
+// noCache sirve el panel. El HTML/JS/CSS se revalida siempre; las fuentes (que
+// nunca cambian de contenido bajo el mismo nombre) se guardan un año. El service
+// worker puede controlar todo el sitio y el manifiesto lleva su tipo propio.
 func noCache(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/fonts/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		default:
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		switch r.URL.Path {
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		case "/service-worker.js":
+			w.Header().Set("Service-Worker-Allowed", "/")
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
 		h.ServeHTTP(w, r)
 	})
 }

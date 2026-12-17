@@ -9,7 +9,7 @@
   const form = $('#assistantForm');
   const send = $('#assistantSend');
   const mic = $('#assistantMic');
-  const mobile = window.matchMedia('(max-width: 640px), (max-height: 540px) and (pointer: coarse)');
+  const mobile = window.matchMedia('(max-width: 900px), (max-height: 540px) and (pointer: coarse)');
   const viewport = window.visualViewport;
   const messages = [];
   let selected = null;

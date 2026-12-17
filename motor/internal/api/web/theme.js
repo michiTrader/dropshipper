@@ -10,7 +10,7 @@
     const root = document.documentElement;
     root.dataset.theme = e; root.dataset.themeMode = mode();
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', e === 'dark' ? '#0e1420' : '#f4f6f9');
+    if (meta) meta.setAttribute('content', e === 'dark' ? '#0d1017' : '#f4f3ef');
     document.dispatchEvent(new CustomEvent('themechange', { detail: { mode: mode(), effective: e } }));
   }
   window.Theme = {

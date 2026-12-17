@@ -1,9 +1,27 @@
-<!doctype html><html lang="es"><meta charset="utf-8">
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Dropshipper · Sin conexión</title><link rel="stylesheet" href="/styles.css">
-<main class="login"><section class="card login-card">
-  <img class="logo" src="/icon.svg" alt="">
-  <h1>Sin conexión con el Motor</h1>
-  <p>Vuelve a intentarlo cuando recuperes la conexión.</p>
-  <a href="/" class="btn primary">Reintentar</a>
-</section></main></html>
+<meta name="color-scheme" content="light dark">
+<title>Dropshipper · Sin conexión</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="legal">
+<main class="login">
+  <section class="card login-card" style="max-width:480px">
+    <img class="logo" src="/icon-192.png" alt="" width="56" height="56" style="border-radius:18px">
+    <h1>Sin conexión con el Motor</h1>
+    <p class="muted" style="margin:0">No se pudo abrir el panel. Revisa tu internet o que el Motor esté encendido.</p>
+    <div class="notice info"><div>
+      <b>Qué pasa sin conexión</b><br>
+      <span class="small">Lo que ya viste puede aparecer como copia anterior. Enviar mensajes, aprobar pedidos, guardar cambios y ver datos nuevos necesitan conexión.</span>
+    </div></div>
+    <a href="/" class="btn primary" data-online-ok>Reintentar</a>
+  </section>
+</main>
+<script>addEventListener('online', () => location.replace('/'));</script>
+</body>
+</html>
