@@ -23,7 +23,7 @@ async function main(){
   const dom=new JSDOM(html,{url:origin+'/saas/',runScripts:'dangerously'});
   const w=dom.window,d=w.document,el=id=>d.getElementById(id),errors=[];
   w.addEventListener('error',e=>errors.push(e.message));w.fetch=request;w.confirm=()=>true;
-  for(const path of ['/saas/money.js','/saas/operations.js','/saas/app.js']){
+  for(const path of ['/saas/money.js','/saas/operations.js','/saas/whatsapp.js','/saas/app.js']){
     const script=d.createElement('script');script.textContent=await (await request(path)).text();d.body.append(script)
   }
   const until=async(fn,msg)=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,12))}throw Error(msg+'; notice='+el('notice').textContent+'; errors='+errors.join('; '))};
@@ -56,19 +56,38 @@ async function main(){
     await until(()=>has('order-detail','Cliente editado'),'save order and load detail');
     assert.equal(attempts,2);assert.equal(el('order-list').querySelectorAll('article').length,1);
     assert.match(el('order-detail').textContent,/138[.,]000/);
+    const addNumber=async(name,phone,channel)=>{
+      click('new-whatsapp');fill('whatsapp-form','nombre',name);fill('whatsapp-form','telefono',phone);fill('whatsapp-form','canal',channel);submit('whatsapp-form');
+      await until(()=>has('whatsapp-list',name)&&!el('new-whatsapp').disabled,'register Whatsapp');
+    };
+    nav('whatsapp');await until(()=>has('whatsapp-list','Todavía no hay números registrados.'),'load initial numbers');
+    await addNumber('Ventas demo','+12025550101','cloud_api');
+    await addNumber('Soporte demo','+12025550102','web');
+    assert.equal(el('whatsapp-list').querySelectorAll('article').length,2);
+    assert.match(el('whatsapp-list').textContent,/Pendiente de vincular/);
+    Array.from(el('whatsapp-list').querySelectorAll('article')).find(r=>r.textContent.includes('Ventas demo')).querySelector('button').click();
+    assert.equal(el('whatsapp-form').elements.telefono.disabled,true);
+    assert.equal(el('whatsapp-form').elements.canal.disabled,true);
+    fill('whatsapp-form','nombre','Ventas editadas');submit('whatsapp-form');
+    await until(()=>has('whatsapp-list','Ventas editadas')&&!el('new-whatsapp').disabled,'edit whatsapp');
     const first=el('business-select').value;
     click('show-business');fill('business-form','nombre','Otro negocio');submit('business-form');
     await until(()=>has('business-name','Otro negocio'),'switch to new business');
     nav('customers');await until(()=>has('customer-list','Todavía no hay clientes.'),'customers isolated');
     nav('orders');await until(()=>has('order-list','Todavía no hay pedidos.'),'orders isolated');assert.equal(el('order-detail').textContent,'');
+    nav('whatsapp');await until(()=>has('whatsapp-list','Todavía no hay números registrados.'),'whatsapp isolated');
+    await addNumber('Otro número','+12025550103','cloud_api');
     change(el('business-select'),first);await until(()=>has('catalog-list','Pizarra demo'),'switch back');
     nav('customers');await until(()=>has('customer-list','Cliente editado'),'reload customer');
     el('customer-list').querySelector('.archive').click();await until(()=>has('customer-list','Todavía no hay clientes.'),'archive customer');
     nav('orders');await until(()=>has('order-list','Cliente editado'),'customer retained in order history');
     el('order-list').querySelector('button').click();await until(()=>has('order-detail','(archivado)'),'archived customer detail');
+    nav('whatsapp');await until(()=>has('whatsapp-list','Ventas editadas'),'restore own connections');assert(!has('whatsapp-list','Otro número'));
+    Array.from(el('whatsapp-list').querySelectorAll('article')).find(r=>r.textContent.includes('Ventas editadas')).querySelector('.archive').click();
+    await until(()=>has('whatsapp-list','Desactivado'),'disable selected number');assert(has('whatsapp-list','Pendiente de vincular'));
     click('logout');await until(()=>!el('login').hidden,'sign out');
-    for(const id of ['customer-list','order-list','order-detail','order-lines','catalog-list'])assert.equal(el(id).textContent,'');
-    assert.deepEqual(errors,[]);console.log('DOM + real API: customer CRUD, draft, lost-response retry, isolation, archive history, logout passed');
+    for(const id of ['customer-list','order-list','order-detail','order-lines','catalog-list','whatsapp-list'])assert.equal(el(id).textContent,'');
+    assert.deepEqual(errors,[]);console.log('DOM + real API: customer CRUD, draft, lost-response retry, WhatsApp metadata, isolation, archive history, logout passed');
   }finally{dom.window.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/saas/styles.css">
 <script src="/saas/money.js" defer></script>
 <script src="/saas/operations.js" defer></script>
+<script src="/saas/whatsapp.js" defer></script>
 <script src="/saas/app.js" defer></script>
 </head>
 <body>
@@ -41,6 +42,7 @@
 <button type="button" data-module="catalog" aria-current="page">Catálogo</button>
 <button type="button" data-module="customers">Clientes</button>
 <button type="button" data-module="orders">Pedidos</button>
+<button type="button" data-module="whatsapp">WhatsApp</button>
 </nav>
 <div id="catalog" hidden>
 <div class="module-heading"><h2>Catálogo</h2><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
@@ -105,6 +107,27 @@
 <div class="list-heading"><h2>Pedidos en borrador</h2><span id="order-count"></span></div>
 <div id="order-list" aria-live="polite"></div>
 <nav class="pagination" aria-label="Páginas de pedidos"><button type="button" id="order-prev" class="quiet">Anterior</button><span id="order-page"></span><button type="button" id="order-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="whatsapp" hidden>
+<div class="module-heading"><h2>WhatsApp</h2><button id="new-whatsapp" type="button" class="primary">+ Añadir número</button></div>
+<p class="whatsapp-help">Registra números diferentes para este negocio. La vinculación por QR y la configuración de la API están pendientes: aún no se enviarán ni recibirán mensajes.</p>
+<div class="card editor" id="whatsapp-editor" hidden>
+<form id="whatsapp-form" method="post">
+<h2 id="whatsapp-editor-title">Nuevo número</h2>
+<div class="form-grid">
+<label class="wide">Nombre de la conexión<input name="nombre" maxlength="120" placeholder="Ventas" required autocomplete="off"></label>
+<label>Teléfono<input name="telefono" type="tel" inputmode="tel" pattern="\+[1-9][0-9]{7,14}" maxlength="16" placeholder="+573001234567" required autocomplete="off" aria-describedby="whatsapp-phone-help"><small id="whatsapp-phone-help">Incluye el código del país, sin espacios.</small></label>
+<label>Método de vinculación<select name="canal" required><option value="cloud_api">API oficial de WhatsApp</option><option value="web">WhatsApp Web (QR)</option></select></label>
+</div>
+<small id="whatsapp-immutable-help" hidden>El teléfono y el método no se pueden cambiar de una conexión registrada.</small>
+<div class="actions"><button class="primary" type="submit">Guardar número</button><button id="cancel-whatsapp" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Números registrados</h2><span id="whatsapp-count"></span></div>
+<div id="whatsapp-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de WhatsApp"><button type="button" id="whatsapp-prev" class="quiet">Anterior</button><span id="whatsapp-page"></span><button type="button" id="whatsapp-next" class="quiet">Siguiente</button></nav>
 </div>
 </div>
 </div>

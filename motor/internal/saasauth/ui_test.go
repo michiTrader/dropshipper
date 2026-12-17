@@ -24,7 +24,7 @@ func TestWorkspaceUIAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"/saas/", "/saas/app.js", "/saas/operations.js", "/saas/money.js", "/saas/styles.css"} {
+	for _, p := range []string{"/saas/", "/saas/app.js", "/saas/operations.js", "/saas/whatsapp.js", "/saas/money.js", "/saas/styles.css"} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "https://saas.example.test"+p, nil))
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {

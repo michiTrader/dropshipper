@@ -28,7 +28,7 @@ async function loadWorkspaces(preferred){
 }
 function choose(id){
   const w=state.workspaces.find(w=>w.id===id);if(!w)return;
-  if(!canLeaveOperations()){if(state.active)$('business-select').value=state.active.id;return}resetOperations();
+  if(!canLeaveOperations()){if(state.active)$('business-select').value=state.active.id;return}resetOperations();notice();
   state.active=w;state.offset=0;state.items=[];state.generation++;closeEditor();
   $('business-select').value=id;for(const b of $('business-list').children)b.setAttribute('aria-current',String(b.dataset.id===id));
   $('business-name').textContent=w.nombre;$('context').textContent=(kinds[w.tipo]||w.tipo)+' · '+w.moneda;

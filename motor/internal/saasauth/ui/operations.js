@@ -1,6 +1,6 @@
 'use strict';
 const operations={module:'catalog',generation:0,offset:0,customer:null,busy:false,orderAttempt:null,choices:{customers:[],catalog:[]},more:{customers:false,catalog:false},loading:{customers:false,catalog:false},detailGeneration:0,listGeneration:0,editorGeneration:0};
-const modules=['catalog','customers','orders'];
+const modules=['catalog','customers','orders','whatsapp'];
 const pageSize=25, choiceSize=100;
 function operationPath(w,resource,id){return '/api/workspaces/'+encodeURIComponent(w.id)+'/'+resource+(id?'/'+encodeURIComponent(id):'')}
 function operationCurrent(w,g){return state.active?.id===w.id&&operations.generation===g}
@@ -9,6 +9,7 @@ function canLeaveOperations(){
   return !operations.orderAttempt||confirm('El último guardado puede haber creado un borrador. Revisa la lista de pedidos antes de crear otro. ¿Salir del formulario?')
 }
 function resetOperations(){
+  resetWhatsApp();
   operations.generation++;operations.detailGeneration++;operations.listGeneration++;operations.editorGeneration++;operations.offset=0;operations.customer=null;operations.busy=false;operations.orderAttempt=null;
   operations.choices={customers:[],catalog:[]};operations.more={customers:false,catalog:false};operations.loading={customers:false,catalog:false};
   for(const id of ['customer-list','order-list','order-detail','order-lines'])$(id).replaceChildren();
@@ -22,12 +23,13 @@ function setModule(module){
   for(const id of modules)visible(id,id===module);
   for(const b of document.querySelectorAll('[data-module]')){if(b.dataset.module===module)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
   const owner=state.active?.rol==='owner';
-  visible('new-customer',owner);visible('new-order',owner);
+  visible('new-customer',owner);visible('new-order',owner);visible('new-whatsapp',owner);
 }
 function switchModule(module){
   if(!modules.includes(module)||!state.active||operations.module===module||!canLeaveOperations())return;
   state.generation++;closeEditor();resetOperations();notice();setModule(module);
   if(module==='catalog'){state.offset=0;state.items=[];$('catalog-list').replaceChildren(node('p','Cargando catálogo…','list-empty'));loadCatalog().catch(flagError)}
+  else if(module==='whatsapp')loadWhatsApp();
   else loadOperations();
 }
 function makeButton(text,handler,cls){const b=node('button',text,cls);b.type='button';b.addEventListener('click',handler);return b}
@@ -169,6 +171,7 @@ async function saveOrder(e){
   }}finally{if(state.active?.id===w.id){operations.busy=false;$('cancel-order').disabled=false;if(!operations.orderAttempt)$('save-order').textContent='Guardar borrador';updateEstimate()}}
 }
 function setupOperations(){
+  setupWhatsApp();
   for(const b of document.querySelectorAll('[data-module]'))b.addEventListener('click',()=>switchModule(b.dataset.module));
   $('new-customer').addEventListener('click',()=>openCustomer());$('cancel-customer').addEventListener('click',closeCustomer);$('customer-form').addEventListener('submit',saveCustomer);
   $('new-order').addEventListener('click',openOrder);$('cancel-order').addEventListener('click',()=>{if(canLeaveOperations()){closeOrder();loadOperations()}});

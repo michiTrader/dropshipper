@@ -86,3 +86,13 @@ fieldset{min-width:0;border:0;padding:0;margin:0}
 .detail-line p{margin:2px 0}
 .detail-line strong{overflow-wrap:anywhere}
 @media(max-width:480px){.module-nav{gap:2px}.module-nav button{padding:9px 5px;font-size:.88rem}.module-heading button{padding:9px 10px;font-size:.88rem}.order-line{grid-template-columns:minmax(0,1fr) auto}.order-line label:first-child{grid-column:1/-1}.order-line button{min-width:80px}.editor{padding:16px}.detail-line{grid-template-columns:1fr;gap:4px}}
+
+/* The connection module uses the same controls and card rhythm as operations. */
+.whatsapp-help{font-size:.9rem;max-width:70ch}
+#whatsapp-list .pill.pending{color:#8a5414;background:#fff6df;border-color:#efdfb7}
+#whatsapp-list .pill.disabled{color:#57635d;background:#f2f4f2;border-color:#d9dfdb}
+#whatsapp-list .item p{overflow-wrap:anywhere}
+#whatsapp-list .item-actions{align-items:center}
+#whatsapp-form input:disabled,#whatsapp-form select:disabled{background:#f3f6f4;color:var(--muted);cursor:not-allowed}
+.module-nav button{min-width:0;overflow-wrap:anywhere}
+@media(max-width:360px){.module-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}}

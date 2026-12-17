@@ -28,6 +28,9 @@ var schemaV2 string
 //go:embed operations_v3.sql
 var schemaV3 string
 
+//go:embed whatsapp_v4.sql
+var schemaV4 string
+
 var ErrNotFound = errors.New("cuenta, negocio o sesión no encontrado")
 
 type Registry struct{ db *sql.DB }
@@ -79,6 +82,10 @@ func Open(path string) (*Registry, error) {
 		return nil, err
 	}
 	if _, err := db.Exec(schemaV3); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(schemaV4); err != nil {
 		db.Close()
 		return nil, err
 	}
