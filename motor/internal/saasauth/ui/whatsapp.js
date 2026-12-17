@@ -1,10 +1,11 @@
 'use strict';
-const whatsappState={offset:0,listGeneration:0,editing:null,cloudEditing:null};
+const whatsappState={offset:0,listGeneration:0,editing:null,cloudEditing:null,qrGeneration:0,qrTimer:null,qrPanel:null};
 const whatsappPageSize=25;
 const whatsappChannels={cloud_api:'API oficial de WhatsApp',web:'WhatsApp Web (QR)'};
 function whatsappPath(w,id){return operationPath(w,'whatsapp-connections',id)}
 function whatsappCurrent(w,g){return operations.module==='whatsapp'&&operationCurrent(w,g)}
 function resetWhatsApp(){
+ clearWebPanel();
   whatsappState.offset=0;whatsappState.listGeneration++;closeWhatsAppEditor();closeCloudEditor();
   $('whatsapp-list').replaceChildren();
   $('whatsapp-count').textContent='';$('whatsapp-page').textContent='';
@@ -27,7 +28,7 @@ function setWhatsAppFormBusy(busy){
 }
 function openWhatsAppEditor(connection=null){
   if(operations.busy||operations.module!=='whatsapp'||state.active?.rol!=='owner'||(connection&&connection.estado!=='pending'))return;
-  closeCloudEditor();const f=$('whatsapp-form');f.reset();whatsappState.editing=connection?.id||null;
+  clearWebPanel();closeCloudEditor();const f=$('whatsapp-form');f.reset();whatsappState.editing=connection?.id||null;
   if(connection){
     f.elements.nombre.value=connection.nombre;f.elements.telefono.value=connection.telefono;f.elements.canal.value=connection.canal;
   }
@@ -45,11 +46,13 @@ function renderWhatsApp(rows,w,g,list){
       node('span',verified?'API verificada':pending?'Pendiente de vincular':disabled?'Desactivado':'Estado desconocido','pill '+(verified?'verified':pending?'pending':'disabled')),
       node('h3',c.nombre),node('p',c.telefono),node('p',whatsappChannels[c.canal]||'Método desconocido')
     );
-    if(verified)info.append(node('p','Mensajes no habilitados.'));
+    if(verified)info.append(node('p','Envío no habilitado.'));
+    if(pending&&c.canal==='web'&&!c.web_disponible)info.append(node('p','Vinculación QR pendiente de habilitación.'));
     if(pending&&c.canal==='cloud_api'&&!c.api_disponible)info.append(node('p','Verificación de API no habilitada en el servidor.'));
     row.append(info);
     if(w.rol==='owner'&&pending){
       const actions=node('div',undefined,'item-actions');
+      if(c.canal==='web'&&c.web_disponible)actions.append(makeButton('Vincular QR',()=>openWebPanel(w,c,g,row)));
       if(c.canal==='cloud_api'&&c.api_disponible)actions.append(makeButton(verified?'Actualizar API':'Verificar API',()=>{if(whatsappCurrent(w,g))openCloudEditor(c)}));
       actions.append(makeButton('Editar',()=>{if(whatsappCurrent(w,g))openWhatsAppEditor(c)}),
         makeButton('Desactivar',()=>disableWhatsApp(w,c,g),'archive'));
@@ -62,7 +65,7 @@ async function loadWhatsApp(){
   const w=state.active;if(!w||operations.module!=='whatsapp')return;
   const g=operations.generation,l=++whatsappState.listGeneration,offset=whatsappState.offset,list=$('whatsapp-list');
   const current=()=>whatsappCurrent(w,g)&&whatsappState.listGeneration===l;
-  list.replaceChildren(node('p','Cargando números…','list-empty'));
+  clearWebPanel();list.replaceChildren(node('p','Cargando números…','list-empty'));
   $('whatsapp-count').textContent='';$('whatsapp-page').textContent='';
   $('whatsapp-prev').disabled=true;$('whatsapp-next').disabled=true;
   try{
@@ -108,7 +111,7 @@ async function saveWhatsApp(e){
 async function disableWhatsApp(w,c,g){
   if(!whatsappCurrent(w,g)||w.rol!=='owner'||c.estado!=='pending'||operations.busy)return;
   if(!confirm('¿Desactivar «'+c.nombre+'»? Se eliminará su credencial local si existe, el registro se conservará y no se podrá reactivar desde esta pantalla.'))return;
-  closeCloudEditor();
+  clearWebPanel();closeCloudEditor();
   operations.busy=true;setWhatsAppFormBusy(true);notice();
   try{
     await api(whatsappPath(w,c.id),'DELETE');
@@ -123,7 +126,7 @@ function closeCloudEditor(){
 }
 function openCloudEditor(c){
   if(operations.busy||operations.module!=='whatsapp'||state.active?.rol!=='owner'||c.canal!=='cloud_api'||c.estado!=='pending'||!c.api_disponible)return;
-  closeWhatsAppEditor();closeCloudEditor();whatsappState.cloudEditing=c.id;
+  clearWebPanel();closeWhatsAppEditor();closeCloudEditor();whatsappState.cloudEditing=c.id;
   $('cloud-connection-name').textContent=c.nombre+' · '+c.telefono;
   const f=$('cloud-form');f.elements.phone_number_id.value=c.api?.phone_number_id||'';visible('cloud-editor',true);f.elements.phone_number_id.focus();
 }
@@ -153,4 +156,34 @@ function setupWhatsApp(){
     if(operations.module!=='whatsapp'||!canLeaveOperations())return;
     closeWhatsAppEditor();closeCloudEditor();whatsappState.offset=Math.max(0,whatsappState.offset+delta*whatsappPageSize);loadWhatsApp()
   });
+}
+
+function clearWebPanel(){
+  whatsappState.qrGeneration++;
+  clearTimeout(whatsappState.qrTimer);whatsappState.qrTimer=null;
+  whatsappState.qrPanel?.remove();whatsappState.qrPanel=null;
+}
+async function openWebPanel(w,c,g,row){
+  if(!whatsappCurrent(w,g)||operations.busy||w.rol!=='owner')return;
+  clearWebPanel();closeWhatsAppEditor();closeCloudEditor();
+  const seq=whatsappState.qrGeneration,panel=node('div',undefined,'qr-panel'),status=node('p','Preparando vinculación…'),image=node('img'),path=whatsappPath(w,c.id)+'/web';
+  image.hidden=true;image.alt='Código QR de vinculación temporal';image.width=200;image.height=200;
+  status.setAttribute('role','status');
+  const current=()=>whatsappCurrent(w,g)&&whatsappState.qrGeneration===seq;
+  const cancel=makeButton('Cancelar vinculación',async()=>{
+    if(!current())return;cancel.disabled=true;
+    try{await api(path,'DELETE');if(current())clearWebPanel()}catch(e){if(current()){status.textContent=e.message;cancel.disabled=false}}
+  });
+  panel.append(status,image,cancel);row.append(panel);whatsappState.qrPanel=panel;
+  const labels={sin_vincular:'Sin vincular',iniciando:'Preparando vinculación…',esperando_qr:'Escanea el código con tu dispositivo autorizado.',escaneado:'Código escaneado. Verificando el número…',verificado_sin_sesion:'Identidad verificada. La sesión persistente y los mensajes aún no están habilitados.',numero_no_coincide:'El número no coincide.',caducado:'Código caducado. Inicia una nueva vinculación.',cancelado:'Vinculación cancelada.',error:'No se pudo completar la vinculación.'};
+  const render=async(method)=>{
+    try{
+      const r=await api(path,method);if(!current())return;
+      status.textContent=labels[r.estado]||'Estado no disponible';
+      image.hidden=true;image.removeAttribute('src');
+      if(r.estado==='esperando_qr'&&typeof r.qr==='string'&&r.qr.length<100000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(r.qr)){image.src=r.qr;image.hidden=false}
+      if(['iniciando','esperando_qr','escaneado'].includes(r.estado))whatsappState.qrTimer=setTimeout(()=>{if(current())render('GET')},1500);
+    }catch(e){if(current()){image.hidden=true;image.removeAttribute('src');status.textContent=e.message}}
+  };
+  await render('POST');
 }

@@ -84,5 +84,8 @@ func (s *Server) disableWhatsApp(w http.ResponseWriter, r *http.Request) {
 		whatsappError(w, err)
 		return
 	}
+	if s.webLink != nil {
+		s.webLink.Stop(r.PathValue("id"), r.PathValue("connection"))
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

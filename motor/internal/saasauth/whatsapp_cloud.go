@@ -22,11 +22,12 @@ func (s *Server) ConfigureWhatsAppCloud(key []byte, verifier saascloud.Verifier)
 type whatsappView struct {
 	tenancy.WhatsAppConnection
 	Cloud          *tenancy.WhatsAppCloudStatus `json:"api,omitempty"`
+	WebAvailable   bool                         `json:"web_disponible"`
 	CloudAvailable bool                         `json:"api_disponible"`
 }
 
 func (s *Server) whatsappView(r *http.Request, user, workspace string, c tenancy.WhatsAppConnection) (whatsappView, error) {
-	v := whatsappView{WhatsAppConnection: c}
+	v := whatsappView{WhatsAppConnection: c, WebAvailable: c.Channel == "web" && c.Status == "pending" && s.webLink != nil}
 	if c.Channel == "cloud_api" && c.Status == "pending" {
 		v.CloudAvailable = s.cloudVerifier != nil
 		status, err := s.registry.GetWhatsAppCloudStatus(r.Context(), user, workspace, c.ID)

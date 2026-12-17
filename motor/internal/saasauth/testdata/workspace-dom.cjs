@@ -22,8 +22,26 @@ async function main(){
   const html=await (await request('/saas/')).text();
   const dom=new JSDOM(html,{url:origin+'/saas/',runScripts:'dangerously'});
   const w=dom.window,d=w.document,el=id=>d.getElementById(id),errors=[];
-  w.addEventListener('error',e=>errors.push(e.message));w.fetch=request;w.confirm=()=>true;
-  for(const path of ['/saas/money.js','/saas/operations.js','/saas/whatsapp.js','/saas/app.js']){
+  w.addEventListener('error',e=>errors.push(e.message));w.confirm=()=>true;
+  // Synthetic inbox responses exercise the UI independently of provider events.
+  // All other requests, including the empty second business, use the real API.
+  let fixtureWorkspace='',holdNextInbox=false,resolveInbox=null;
+  const fakeInboxResponse=rows=>({status:200,ok:true,json:async()=>rows});
+  const conversations=Array.from({length:26},(_,i)=>({id:'conv-'+i,conexion_id:'conn-'+i,numero:'+12025550101',nombre_conexion:'Ventas editadas',remitente:'+1202555'+String(1000+i),ultimo_mensaje_en:1700000000-i,ultimo_mensaje:i===0?'Etiqueta <img src=x onerror=alert(1)>':'Mensaje '+i}));
+  w.fetch=(path,options)=>{
+    if(fixtureWorkspace&&path.startsWith('/api/workspaces/'+encodeURIComponent(fixtureWorkspace)+'/conversations')){
+      const u=new URL(path,origin),offset=Number(u.searchParams.get('offset')),limit=Number(u.searchParams.get('limit'));
+      let rows=conversations;
+      if(u.pathname.endsWith('/messages')){
+        const id=u.pathname.split('/').at(-2);rows=Array.from({length:51},(_,i)=>({id:id+'-msg-'+i,tipo:i===1?'unsupported':'text',texto:i===0?'Texto <img src=x onerror=alert(1)>':'Mensaje '+id+' '+i,enviado_en:1700000000-i,recibido_en:1700000000-i}));
+      }
+      const result=fakeInboxResponse(rows.slice(offset,offset+limit));
+      if(holdNextInbox){holdNextInbox=false;return new Promise(resolve=>{resolveInbox=()=>resolve(result)})}
+      return Promise.resolve(result);
+    }
+    return request(path,options)
+  };
+  for(const path of ['/saas/money.js','/saas/operations.js','/saas/whatsapp.js','/saas/inbox.js','/saas/assistant.js','/saas/app.js']){
     const script=d.createElement('script');script.textContent=await (await request(path)).text();d.body.append(script)
   }
   const until=async(fn,msg)=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,12))}throw Error(msg+'; notice='+el('notice').textContent+'; errors='+errors.join('; '))};
@@ -76,14 +94,39 @@ async function main(){
     assert.equal(el('cloud-form').elements.access_token.value,'');
     assert(!has('whatsapp-list','synthetic-token'));
 
-    const first=el('business-select').value;
+    nav('assistant');await until(()=>!el('assistant-card').hidden,'load default assistant');
+    assert.equal(el('assistant-form').elements.nombre.value,'Asistente');assert.equal(el('assistant-form').elements.modo.value,'manual');
+    fill('assistant-form','nombre','Sofía demo');fill('assistant-form','tono','Claro y corto');fill('assistant-form','instrucciones','Consulta la ficha del producto.');fill('assistant-form','modo','off');submit('assistant-form');
+    await until(()=>has('notice','Configuración guardada.'),'save assistant settings');
+    const first=el('business-select').value;fixtureWorkspace=first;
+    nav('conversations');await until(()=>el('inbox-list').querySelectorAll('article').length===25,'inbox first list page');
+    assert.equal(el('inbox-list').querySelector('img'),null);
+    click('inbox-next');await until(()=>has('inbox-list','Mensaje 25'),'inbox second list page');
+    assert.equal(el('inbox-list').querySelectorAll('article').length,1);
+    click('inbox-prev');await until(()=>el('inbox-list').querySelectorAll('article').length===25,'inbox previous list page');
+    el('inbox-list').querySelector('button').click();
+    await until(()=>el('inbox-messages').querySelectorAll('article').length===50,'inbox messages first page');
+    assert.equal(el('inbox-messages').querySelector('img'),null);assert(has('inbox-messages','Mensaje recibido sin vista previa disponible.'));
+    assert(has('inbox-messages','Texto <img'));assert(el('inbox-messages').lastElementChild.textContent.includes('Texto'));
+    click('inbox-older');await until(()=>has('inbox-messages','Mensaje conv-0 50'),'inbox older message page');
+    assert.equal(el('inbox-messages').querySelectorAll('article').length,1);
+    click('inbox-newer');await until(()=>el('inbox-messages').querySelectorAll('article').length===50,'inbox newer message page');
+    click('inbox-close');assert.equal(el('inbox-messages').textContent,'');assert(el('inbox-detail').hidden);
+    holdNextInbox=true;el('inbox-list').querySelector('button').click();await until(()=>resolveInbox!==null,'hold stale inbox detail');
     click('show-business');fill('business-form','nombre','Otro negocio');submit('business-form');
     await until(()=>has('business-name','Otro negocio'),'switch to new business');
+    nav('conversations');await until(()=>has('inbox-list','Todavía no hay conversaciones.'),'empty real inbox second business');
+    resolveInbox();resolveInbox=null;await new Promise(r=>setTimeout(r,40));
+    assert(!has('inbox-list','Etiqueta'));assert(el('inbox-detail').hidden);assert.equal(el('inbox-messages').textContent,'');
+    nav('assistant');await until(()=>!el('assistant-card').hidden,'second business assistant defaults');
+    assert.equal(el('assistant-form').elements.nombre.value,'Asistente');assert.equal(el('assistant-form').elements.instrucciones.value,'');assert.equal(el('assistant-form').elements.modo.value,'manual');
     nav('customers');await until(()=>has('customer-list','Todavía no hay clientes.'),'customers isolated');
     nav('orders');await until(()=>has('order-list','Todavía no hay pedidos.'),'orders isolated');assert.equal(el('order-detail').textContent,'');
     nav('whatsapp');await until(()=>has('whatsapp-list','Todavía no hay números registrados.'),'whatsapp isolated');
     await addNumber('Otro número','+12025550103','cloud_api');
     change(el('business-select'),first);await until(()=>has('catalog-list','Pizarra demo'),'switch back');
+    nav('assistant');await until(()=>!el('assistant-card').hidden,'restore first assistant settings');
+    assert.equal(el('assistant-form').elements.nombre.value,'Sofía demo');assert.equal(el('assistant-form').elements.modo.value,'off');
     nav('customers');await until(()=>has('customer-list','Cliente editado'),'reload customer');
     el('customer-list').querySelector('.archive').click();await until(()=>has('customer-list','Todavía no hay clientes.'),'archive customer');
     nav('orders');await until(()=>has('order-list','Cliente editado'),'customer retained in order history');
@@ -91,9 +134,12 @@ async function main(){
     nav('whatsapp');await until(()=>has('whatsapp-list','Ventas editadas'),'restore own connections');assert(!has('whatsapp-list','Otro número'));
     Array.from(el('whatsapp-list').querySelectorAll('article')).find(r=>r.textContent.includes('Ventas editadas')).querySelector('.archive').click();
     await until(()=>has('whatsapp-list','Desactivado'),'disable selected number');assert(has('whatsapp-list','Pendiente de vincular'));
+    holdNextInbox=true;nav('conversations');await until(()=>resolveInbox!==null,'hold stale inbox list');
     click('logout');await until(()=>!el('login').hidden,'sign out');
-    for(const id of ['customer-list','order-list','order-detail','order-lines','catalog-list','whatsapp-list'])assert.equal(el(id).textContent,'');
-    assert.deepEqual(errors,[]);console.log('DOM + real API: customer CRUD, draft, lost-response retry, WhatsApp metadata, isolation, archive history, logout passed');
+    resolveInbox();resolveInbox=null;await new Promise(r=>setTimeout(r,40));
+    for(const id of ['customer-list','order-list','order-detail','order-lines','catalog-list','whatsapp-list','inbox-list','inbox-messages','inbox-sender','inbox-connection'])assert.equal(el(id).textContent,'');
+    assert.equal(el('assistant-form').elements.nombre.value,'');assert.equal(el('assistant-form').elements.instrucciones.value,'');
+    assert.deepEqual(errors,[]);console.log('DOM + real API: customer CRUD, draft, lost-response retry, WhatsApp metadata, isolation, archive history, mocked inbox pagination and late responses, assistant settings isolation, logout passed');
   }finally{dom.window.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

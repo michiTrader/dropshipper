@@ -60,6 +60,11 @@ func run() error {
 		}
 		clear(key)
 	}
+	if secret, token := os.Getenv("SAAS_WHATSAPP_APP_SECRET"), os.Getenv("SAAS_WHATSAPP_VERIFY_TOKEN"); secret != "" || token != "" {
+		if err := service.ConfigureWebhook(secret, token); err != nil {
+			return err
+		}
+	}
 	server := &http.Server{
 		Addr: "127.0.0.1:18081", Handler: service.Handler(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second,

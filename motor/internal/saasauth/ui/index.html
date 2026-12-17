@@ -9,6 +9,8 @@
 <script src="/saas/money.js" defer></script>
 <script src="/saas/operations.js" defer></script>
 <script src="/saas/whatsapp.js" defer></script>
+<script src="/saas/inbox.js" defer></script>
+<script src="/saas/assistant.js" defer></script>
 <script src="/saas/app.js" defer></script>
 </head>
 <body>
@@ -43,6 +45,8 @@
 <button type="button" data-module="customers">Clientes</button>
 <button type="button" data-module="orders">Pedidos</button>
 <button type="button" data-module="whatsapp">WhatsApp</button>
+<button type="button" data-module="conversations">Chats</button>
+<button type="button" data-module="assistant">Asistente</button>
 </nav>
 <div id="catalog" hidden>
 <div class="module-heading"><h2>Catálogo</h2><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
@@ -141,6 +145,44 @@
 <div class="list-heading"><h2>Números registrados</h2><span id="whatsapp-count"></span></div>
 <div id="whatsapp-list" aria-live="polite"></div>
 <nav class="pagination" aria-label="Páginas de WhatsApp"><button type="button" id="whatsapp-prev" class="quiet">Anterior</button><span id="whatsapp-page"></span><button type="button" id="whatsapp-next" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+<div id="conversations" hidden>
+<div class="module-heading"><h2>Conversaciones</h2><button id="inbox-refresh" type="button" class="quiet">Actualizar</button></div>
+<p class="inbox-help">Consulta los mensajes recibidos por las conexiones verificadas de este negocio. La respuesta desde esta bandeja aún no está habilitada.</p>
+<div id="inbox-grid" class="inbox-grid">
+<section class="card list-card" aria-label="Bandeja de conversaciones">
+<div class="list-heading"><h2>Recibidas</h2><span id="inbox-count"></span></div>
+<div id="inbox-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas de conversaciones"><button type="button" id="inbox-prev" class="quiet">Anterior</button><span id="inbox-page"></span><button type="button" id="inbox-next" class="quiet">Siguiente</button></nav>
+</section>
+<section id="inbox-detail" class="card list-card" aria-label="Historial de mensajes" hidden>
+<div class="list-heading inbox-detail-heading"><div><h2 id="inbox-sender" tabindex="-1"></h2><p id="inbox-connection"></p></div><button id="inbox-close" type="button" class="quiet">Cerrar</button></div>
+<div id="inbox-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+<nav class="pagination" aria-label="Páginas de mensajes"><button id="inbox-newer" type="button" class="quiet">Más recientes</button><span id="inbox-message-page"></span><button id="inbox-older" type="button" class="quiet">Más antiguos</button></nav>
+</section>
+</div>
+</div>
+<div id="assistant" hidden>
+<div class="module-heading"><h2>Asistente</h2></div>
+<div id="assistant-loading" class="card" role="status" hidden></div>
+<div id="assistant-card" class="card editor" hidden>
+<form id="assistant-form" method="post" autocomplete="off">
+<h2>Configuración del negocio</h2>
+<p>Define cómo deberá responder el asistente de este negocio. Esta configuración se guarda, pero aún no genera respuestas ni envía mensajes.</p>
+<fieldset id="assistant-fields" disabled>
+<legend class="sr-only">Preferencias del asistente</legend>
+<div class="form-grid">
+<label>Nombre<input name="nombre" maxlength="80" required autocomplete="off"></label>
+<label>Estilo de respuesta<input name="tono" maxlength="200" required autocomplete="off"></label>
+<label class="wide">Instrucciones<textarea rows="6" name="instrucciones" maxlength="4000" placeholder="Reglas sobre atención, productos y pedidos. No incluyas contraseñas, claves ni datos de clientes."></textarea></label>
+<label class="wide">Modo futuro<select name="modo"><option value="manual">Manual · revisión antes del envío</option><option value="off">Desactivado</option></select><small>La automatización real continúa deshabilitada.</small></label>
+</div>
+</fieldset>
+<p id="assistant-updated" class="assistant-updated"></p>
+<p id="assistant-readonly" hidden>Solo los propietarios de este negocio pueden modificar el asistente.</p>
+<div class="actions"><button type="submit" class="primary" id="assistant-save" hidden>Guardar configuración</button></div>
+</form>
 </div>
 </div>
 </div>

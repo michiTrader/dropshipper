@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/saascloud"
+	"github.com/michiTrader/dropshipper/motor/internal/saasweb"
 	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
 )
 
@@ -40,6 +41,9 @@ type Server struct {
 	pending       map[string]pendingLogin
 	cloudVerifier saascloud.Verifier
 	cloudKey      []byte
+	webhookSecret string
+	webhookToken  string
+	webLink       *saasweb.Service
 }
 
 func ValidateOrigin(origin string) error {
@@ -100,6 +104,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /saas/app.js", workspaceAsset("app.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/operations.js", workspaceAsset("operations.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/whatsapp.js", workspaceAsset("whatsapp.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /saas/assistant.js", workspaceAsset("assistant.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /saas/inbox.js", workspaceAsset("inbox.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/money.js", workspaceAsset("money.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/styles.css", workspaceAsset("styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /auth/google/start", s.start)
@@ -128,6 +134,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/workspaces/{id}/whatsapp-connections/{connection}", s.saveWhatsApp)
 	mux.HandleFunc("DELETE /api/workspaces/{id}/whatsapp-connections/{connection}", s.disableWhatsApp)
 	mux.HandleFunc("PUT /api/workspaces/{id}/whatsapp-connections/{connection}/cloud", s.verifyWhatsAppCloud)
+	mux.HandleFunc("GET /api/workspaces/{id}/assistant", s.getAssistant)
+	mux.HandleFunc("PUT /api/workspaces/{id}/assistant", s.saveAssistant)
+	mux.HandleFunc("GET /api/workspaces/{id}/conversations", s.listConversations)
+	mux.HandleFunc("GET /api/workspaces/{id}/conversations/{conversation}/messages", s.listConversationMessages)
+	mux.HandleFunc("GET /webhooks/whatsapp", s.webhookChallenge)
+	mux.HandleFunc("POST /webhooks/whatsapp", s.webhookReceive)
+	mux.HandleFunc("POST /api/workspaces/{id}/whatsapp-connections/{connection}/web", s.startWebLink)
+	mux.HandleFunc("GET /api/workspaces/{id}/whatsapp-connections/{connection}/web", s.getWebLink)
+	mux.HandleFunc("DELETE /api/workspaces/{id}/whatsapp-connections/{connection}/web", s.cancelWebLink)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -143,7 +158,9 @@ func (s *Server) Handler() http.Handler {
 			fail(w, http.StatusForbidden, "usa el origen HTTPS configurado")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+		// Only this precise endpoint bypasses browser Origin checks. It authenticates
+		// the entire raw request body with the provider app secret before processing.
+		if r.URL.Path != "/webhooks/whatsapp" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
 			if r.Header.Get("Origin") != s.origin || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 				fail(w, http.StatusForbidden, "origen de solicitud inválido")
 				return
