@@ -30,18 +30,28 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	discoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	google, err := saasauth.NewGoogle(discoveryCtx, os.Getenv("SAAS_GOOGLE_CLIENT_ID"), os.Getenv("SAAS_GOOGLE_CLIENT_SECRET"), origin+saasauth.CallbackPath)
-	cancel()
-	if err != nil {
-		return errors.New("no se pudo configurar Google OIDC")
-	}
 	registry, err := tenancy.Open(path)
 	if err != nil {
 		return err
 	}
 	defer registry.Close()
-	service, err := saasauth.New(origin, registry, google)
+	var service *saasauth.Server
+	pilotDigest := os.Getenv("SAAS_PILOT_KEY_SHA256")
+	googleID, googleSecret := os.Getenv("SAAS_GOOGLE_CLIENT_ID"), os.Getenv("SAAS_GOOGLE_CLIENT_SECRET")
+	if pilotDigest != "" {
+		if googleID != "" || googleSecret != "" {
+			return errors.New("configura un solo método de acceso")
+		}
+		service, err = saasauth.NewPilot(ctx, origin, registry, pilotDigest)
+	} else {
+		discoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		google, e := saasauth.NewGoogle(discoveryCtx, googleID, googleSecret, origin+saasauth.CallbackPath)
+		cancel()
+		if e != nil {
+			return errors.New("no se pudo configurar Google OIDC")
+		}
+		service, err = saasauth.New(origin, registry, google)
+	}
 	if err != nil {
 		return err
 	}

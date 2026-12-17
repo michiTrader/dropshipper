@@ -5,11 +5,12 @@ const assert=require('node:assert/strict');
 const https=require('node:https');
 const origin=process.env.DS_TEST_ORIGIN;
 assert.match(origin,/^https:\/\/127\.0\.0\.1:\d+$/);
-let loseNext=false,requestKey,attempts=0;
+let loseNext=false,requestKey,attempts=0,session=process.env.DS_TEST_SESSION;
 function request(path,options={}){
   assert(path.startsWith('/')&&!path.startsWith('//'));
   return new Promise((resolve,reject)=>{
-    const r=https.request(origin+path,{method:options.method||'GET',rejectUnauthorized:false,headers:{...options.headers,Origin:origin,Cookie:'__Host-ds_saas_session='+process.env.DS_TEST_SESSION}},res=>{
+    const r=https.request(origin+path,{method:options.method||'GET',rejectUnauthorized:false,headers:{...options.headers,Origin:origin,Cookie:'__Host-ds_saas_session='+session}},res=>{
+      for(const cookie of res.headers['set-cookie']||[])if(cookie.startsWith('__Host-ds_saas_session='))session=cookie.split(';')[0].slice('__Host-ds_saas_session='.length);
       const data=[];res.on('data',c=>data.push(c));res.on('end',()=>{
         const body=Buffer.concat(data).toString('utf8'),isOrder=options.method==='POST'&&path.endsWith('/orders');
         if(isOrder){const key=JSON.parse(options.body).solicitud_id;attempts++;if(loseNext){assert.equal(res.statusCode,201);requestKey=key;loseNext=false;reject(new Error('simulated lost response'));return}assert.equal(key,requestKey)}
@@ -52,6 +53,12 @@ async function main(){
   const nav=name=>d.querySelector('[data-module="'+name+'"]').click();
   const has=(id,text)=>el(id).textContent.includes(text);
   try{
+    if(process.env.DS_TEST_PILOT_KEY){
+      await until(()=>!el('login').hidden&&!el('pilot-login').hidden,'pilot login');
+      assert(el('google-login').hidden);fill('pilot-login','clave',process.env.DS_TEST_PILOT_KEY);submit('pilot-login');
+      await until(()=>!el('app').hidden,'pilot authenticated');
+      assert.equal(el('pilot-login').elements.clave.value,'');
+    }
     await until(()=>!el('no-business').hidden,'initial workspace');
     click('first-business');fill('business-form','nombre','Tienda de prueba');submit('business-form');
     await until(()=>has('business-name','Tienda de prueba'),'create workspace');

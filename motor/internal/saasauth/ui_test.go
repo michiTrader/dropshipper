@@ -3,6 +3,8 @@ package saasauth
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,7 +70,16 @@ func TestWorkspaceBrowser(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	server.StartTLS()
 	defer server.Close()
-	s, err := New(server.URL, r, &mockProvider{})
+	var s *Server
+	pilotKey := ""
+	if os.Getenv("DS_PILOT_UI") == "1" {
+		pilotKey = strings.Repeat("abcd1234", 8)
+		hash := sha256.Sum256([]byte(pilotKey))
+		s, err = NewPilot(ctx, server.URL, r, hex.EncodeToString(hash[:]))
+		secret = ""
+	} else {
+		s, err = New(server.URL, r, &mockProvider{})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +92,7 @@ func TestWorkspaceBrowser(t *testing.T) {
 		script = "testdata/workspace-dom.cjs"
 	}
 	cmd := exec.Command("node", script)
-	cmd.Env = append(os.Environ(), "DS_TEST_ORIGIN="+server.URL, "DS_TEST_SESSION="+secret)
+	cmd.Env = append(os.Environ(), "DS_TEST_ORIGIN="+server.URL, "DS_TEST_SESSION="+secret, "DS_TEST_PILOT_KEY="+pilotKey)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("browser: %v\n%s", err, output)

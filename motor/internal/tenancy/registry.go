@@ -107,6 +107,10 @@ func Open(path string) (*Registry, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(schemaV8); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Registry{db: db}, nil
 }
 

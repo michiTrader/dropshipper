@@ -9,11 +9,11 @@ async function api(path,method='GET',body){
   const options={method,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}};
   if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   const r=await fetch(path,options);
-  if(r.status===401){signedOut();throw new Error('Inicia sesión nuevamente.')}
+  if(r.status===401){signedOut();throw new Error(path==='/auth/pilot'?'Clave de acceso inválida.':'Inicia sesión nuevamente.')}
   if(!r.ok){let m;try{m=(await r.json()).error}catch{}throw Object.assign(new Error(m||'No se pudo completar la operación.'),{status:r.status})}
   return r.status===204?null:r.json();
 }
-function signedOut(){resetOperations();visible('workspace-content',false);state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
+function signedOut(){$('pilot-login').reset();resetOperations();visible('workspace-content',false);state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
 function path(w,item){return '/api/workspaces/'+encodeURIComponent(w.id)+'/catalog'+(item?'/'+encodeURIComponent(item):'')}
 function flagError(e){notice(e.message||'No se pudo completar la operación.',true)}
 async function loadWorkspaces(preferred){
@@ -106,4 +106,16 @@ $('prev-page').addEventListener('click',()=>{state.offset=Math.max(0,state.offse
 $('next-page').addEventListener('click',()=>{state.offset+=state.limit;loadCatalog().catch(flagError)});
 $('logout').addEventListener('click',async e=>{e.currentTarget.disabled=true;const b=e.currentTarget;try{await api('/auth/session','DELETE');signedOut();notice('Sesión cerrada.')}catch(err){flagError(err)}finally{b.disabled=false}});
 setupOperations();
-(async()=>{try{const u=await api('/auth/session');$('user-name').textContent=u.nombre||'Mi cuenta';visible('login',false);visible('account',true);visible('app',true);await loadWorkspaces()}catch(e){if(!$('login').hidden)return;flagError(e)}})();
+async function enterAccount(u){$('user-name').textContent=u.nombre||'Mi cuenta';visible('login',false);visible('account',true);visible('app',true);await loadWorkspaces()}
+$('pilot-login').addEventListener('submit',async e=>{
+  e.preventDefault();const f=e.currentTarget,b=f.querySelector('[type=submit]');
+  if(b.disabled)return;
+  const clave=f.elements.clave.value;f.reset();b.disabled=true;
+  try{const u=await api('/auth/pilot','POST',{clave});notice();await enterAccount(u)}
+  catch(err){flagError(err)}finally{b.disabled=false}
+});
+(async()=>{try{
+  const m=await api('/auth/method');
+  visible('google-login',m.metodo==='google');visible('pilot-login',m.metodo==='pilot');
+  const u=await api('/auth/session');await enterAccount(u)
+}catch(e){if(!$('login').hidden)return;flagError(e);visible('login',true)}})();

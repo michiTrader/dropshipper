@@ -44,6 +44,7 @@ type Server struct {
 	webhookSecret string
 	webhookToken  string
 	webLink       *saasweb.Service
+	pilot         *pilotLogin
 }
 
 func ValidateOrigin(origin string) error {
@@ -108,6 +109,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /saas/inbox.js", workspaceAsset("inbox.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/money.js", workspaceAsset("money.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/styles.css", workspaceAsset("styles.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /auth/method", s.authMethod)
+	mux.HandleFunc("POST /auth/pilot", s.loginPilot)
 	mux.HandleFunc("GET /auth/google/start", s.start)
 	mux.HandleFunc("GET "+CallbackPath, s.callback)
 	mux.HandleFunc("GET /auth/session", s.session)
@@ -171,6 +174,10 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) start(w http.ResponseWriter, r *http.Request) {
+	if s.provider == nil {
+		fail(w, 404, "método no habilitado")
+		return
+	}
 	state, err := random()
 	if err != nil {
 		fail(w, 500, "no se pudo iniciar sesión")
@@ -208,6 +215,10 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
+	if s.provider == nil {
+		fail(w, 404, "método no habilitado")
+		return
+	}
 	state := r.URL.Query().Get("state")
 	cookie, err := r.Cookie(stateCookie)
 	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) != 1 {
@@ -263,6 +274,22 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) (tenancy.User, boo
 	if err != nil {
 		fail(w, 500, "no se pudo comprobar la sesión")
 		return tenancy.User{}, false
+	}
+	if s.pilot != nil {
+		if u.ID != s.pilot.owner.ID {
+			fail(w, 401, "sesión no válida para este piloto")
+			return tenancy.User{}, false
+		}
+	} else {
+		pilot, err := s.registry.IsPilotOwner(r.Context(), u.ID)
+		if err != nil {
+			fail(w, 500, "no se pudo comprobar la sesión")
+			return tenancy.User{}, false
+		}
+		if pilot {
+			fail(w, 401, "sesión no válida para este modo")
+			return tenancy.User{}, false
+		}
 	}
 	return u, true
 }

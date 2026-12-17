@@ -6,10 +6,18 @@ const assert = require('node:assert/strict');
     const origin=process.env.DS_TEST_ORIGIN;
     // Only for the ephemeral local test server using its self-signed certificate.
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
-    await context.addCookies([{name:'__Host-ds_saas_session',value:process.env.DS_TEST_SESSION,url:origin,secure:true,httpOnly:true,sameSite:'Lax'}]);
+    if(!process.env.DS_TEST_PILOT_KEY)await context.addCookies([{name:'__Host-ds_saas_session',value:process.env.DS_TEST_SESSION,url:origin,secure:true,httpOnly:true,sameSite:'Lax'}]);
     const page=await context.newPage(),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(origin+'/saas/');
+    if(process.env.DS_TEST_PILOT_KEY){
+      await page.locator('#pilot-login').waitFor({state:'visible'});
+      assert(await page.locator('#google-login').isHidden());
+      await page.locator('#pilot-login [name=clave]').fill(process.env.DS_TEST_PILOT_KEY);
+      await page.locator('#pilot-login button[type=submit]').click();
+      await page.locator('#app').waitFor({state:'visible'});
+      assert.equal(await page.locator('#pilot-login [name=clave]').inputValue(),'');
+    }
     await page.getByRole('heading',{name:'Crea tu primer negocio'}).waitFor();
     await page.locator('#first-business').click();
     await page.locator('#business-form [name=nombre]').fill('Vantora de prueba');

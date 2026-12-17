@@ -20,7 +20,11 @@
 <section id="login" class="login card" hidden>
 <h1>Tu negocio, en un solo lugar</h1>
 <p>Inicia sesión para gestionar tus negocios y sus catálogos.</p>
-<a class="primary login-link" href="/auth/google/start">Continuar con Google</a>
+<a id="google-login" class="primary login-link" href="/auth/google/start" hidden>Continuar con Google</a>
+<form id="pilot-login" method="post" hidden>
+<label>Clave de acceso privada<input name="clave" type="password" maxlength="64" minlength="64" pattern="[0-9a-f]{64}" autocomplete="current-password" required></label>
+<button class="primary" type="submit">Iniciar sesión</button>
+</form>
 </section>
 <div id="app" class="workspace" hidden>
 <aside class="card sidebar">
