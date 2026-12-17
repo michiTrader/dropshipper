@@ -1,0 +1,70 @@
+// Command saas-auth provides the isolated OAuth/workspace-registry API.
+// It does NOT start the legacy Motor, WhatsApp or orders.
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/michiTrader/dropshipper/motor/internal/saasauth"
+	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
+)
+
+func run() error {
+	origin := os.Getenv("SAAS_PUBLIC_ORIGIN")
+	if err := saasauth.ValidateOrigin(origin); err != nil {
+		return err
+	}
+	path := os.Getenv("SAAS_REGISTRY_PATH")
+	if path == "" || !filepath.IsAbs(path) {
+		return errors.New("SAAS_REGISTRY_PATH debe ser una ruta absoluta independiente")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	discoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	google, err := saasauth.NewGoogle(discoveryCtx, os.Getenv("SAAS_GOOGLE_CLIENT_ID"), os.Getenv("SAAS_GOOGLE_CLIENT_SECRET"), origin+saasauth.CallbackPath)
+	cancel()
+	if err != nil {
+		return errors.New("no se pudo configurar Google OIDC")
+	}
+	registry, err := tenancy.Open(path)
+	if err != nil {
+		return err
+	}
+	defer registry.Close()
+	service, err := saasauth.New(origin, registry, google)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Addr: "127.0.0.1:18081", Handler: service.Handler(),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}()
+	log.Print("Registro SaaS escuchando en loopback:18081; Motor legado no iniciado")
+	err = server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func main() {
+	// Registry path and secrets are provisioned externally, never committed.
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}

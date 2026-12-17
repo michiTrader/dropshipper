@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Dropshipper · Negocios</title>
+<link rel="stylesheet" href="/saas/styles.css">
+<script src="/saas/money.js" defer></script>
+<script src="/saas/app.js" defer></script>
+</head>
+<body>
+<header class="top"><a class="brand" href="/saas/">Dropshipper<span> SaaS</span></a><div class="account" id="account" hidden><span id="user-name"></span><button id="logout" type="button" class="quiet">Cerrar sesión</button></div></header>
+<main>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+<section id="login" class="login card" hidden>
+<h1>Tu negocio, en un solo lugar</h1>
+<p>Inicia sesión para gestionar tus negocios y sus catálogos.</p>
+<a class="primary login-link" href="/auth/google/start">Continuar con Google</a>
+</section>
+<div id="app" class="workspace" hidden>
+<aside class="card sidebar">
+<div class="side-heading"><h2>Mis negocios</h2><button id="show-business" class="small" type="button">+ Crear</button></div>
+<label for="business-select" class="label">Negocio activo</label>
+<select id="business-select" aria-label="Negocio activo"></select>
+<div id="business-list" class="business-list"></div>
+<form id="business-form" method="post" hidden>
+<h3>Nuevo negocio</h3>
+<label>Nombre<input name="nombre" maxlength="120" required></label>
+<label>Tipo<select name="tipo"><option value="products">Productos</option><option value="services">Servicios</option><option value="mixed">Productos y servicios</option></select></label>
+<label>Moneda<select name="moneda"><option value="COP">COP · Peso colombiano</option><option value="USD">USD · Dólar</option><option value="EUR">EUR · Euro</option><option value="MXN">MXN · Peso mexicano</option></select></label>
+<div class="actions"><button class="primary" type="submit">Crear negocio</button><button id="cancel-business" class="quiet" type="button">Cancelar</button></div>
+</form>
+</aside>
+<section class="content">
+<div id="no-business" class="card empty" hidden><h1>Crea tu primer negocio</h1><p>Elige un nombre y si ofreces productos, servicios o ambos.</p><button id="first-business" class="primary" type="button">Crear negocio</button></div>
+<div id="catalog" hidden>
+<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1><p class="subheading">Catálogo</p></div><button id="new-item" type="button" class="primary">+ Nuevo artículo</button></div>
+<div class="card" id="item-editor" hidden>
+<form id="item-form" method="post">
+<h2 id="editor-title">Nuevo artículo</h2>
+<div class="form-grid">
+<label>Nombre<input name="nombre" maxlength="120" required></label>
+<label>Tipo<select name="tipo" required></select></label>
+<label class="wide">Descripción<textarea name="descripcion" maxlength="4000" rows="3"></textarea></label>
+<label>Precio <span id="price-currency"></span><input name="precio" inputmode="decimal" required autocomplete="off" aria-describedby="money-help"><small id="money-help">Sin separadores de miles; usa punto o coma para decimales.</small></label>
+<label id="stock-label">Existencias (opcional)<input name="existencias" type="number" min="0" max="1000000000" step="1" inputmode="numeric"></label>
+</div>
+<div class="actions"><button class="primary" type="submit">Guardar artículo</button><button id="cancel-item" class="quiet" type="button">Cancelar</button></div>
+</form>
+</div>
+<div class="card list-card">
+<div class="list-heading"><h2>Artículos activos</h2><span id="page-count"></span></div>
+<div id="catalog-list" aria-live="polite"></div>
+<nav class="pagination" aria-label="Páginas del catálogo"><button type="button" id="prev-page" class="quiet">Anterior</button><span id="page-number"></span><button type="button" id="next-page" class="quiet">Siguiente</button></nav>
+</div>
+</div>
+</section>
+</div>
+<noscript><p>Activa JavaScript para gestionar tus negocios.</p></noscript>
+</main>
+</body>
+</html>

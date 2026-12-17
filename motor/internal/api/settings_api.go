@@ -149,6 +149,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 		case strings.TrimSpace(in.Token) != "":
 			st.General.AdminToken = strings.TrimSpace(in.Token)
 		}
+		if s.CloudPanelOrigin != "" && !strongCloudToken(st.General.AdminToken) {
+			return errors.New("el acceso en la nube requiere un token de al menos 32 caracteres")
+		}
 		newToken = st.General.AdminToken
 		return nil
 	}) {
@@ -668,7 +671,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"autonomia":      n.Autonomia,
 		"aviso_dueno":    n.Notificar.WhatsAppDueno != "",
 		"requiere_token": st.General.AdminToken != "",
-		"acceso_local":   isLocal(r),
+		"acceso_local":   s.CloudPanelOrigin == "" && isLocal(r),
 		"url_publica":    st.General.PublicURL,
 		"tunel":          s.Hub.Tunnel.Info(),
 		"iniciado":       s.Started,
