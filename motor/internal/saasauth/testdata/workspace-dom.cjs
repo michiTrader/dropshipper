@@ -65,11 +65,17 @@ async function main(){
     await addNumber('Soporte demo','+12025550102','web');
     assert.equal(el('whatsapp-list').querySelectorAll('article').length,2);
     assert.match(el('whatsapp-list').textContent,/Pendiente de vincular/);
-    Array.from(el('whatsapp-list').querySelectorAll('article')).find(r=>r.textContent.includes('Ventas demo')).querySelector('button').click();
+    Array.from(el('whatsapp-list').querySelectorAll('article')).find(r=>r.textContent.includes('Ventas demo')).querySelectorAll('button')[1].click();
     assert.equal(el('whatsapp-form').elements.telefono.disabled,true);
     assert.equal(el('whatsapp-form').elements.canal.disabled,true);
     fill('whatsapp-form','nombre','Ventas editadas');submit('whatsapp-form');
     await until(()=>has('whatsapp-list','Ventas editadas')&&!el('new-whatsapp').disabled,'edit whatsapp');
+    Array.from(el('whatsapp-list').querySelectorAll('button')).find(b=>b.textContent==='Verificar API').click();
+    fill('cloud-form','phone_number_id','123456789');fill('cloud-form','access_token','synthetic-token-for-tests-12345');submit('cloud-form');
+    await until(()=>has('whatsapp-list','API verificada'),'verify cloud');
+    assert.equal(el('cloud-form').elements.access_token.value,'');
+    assert(!has('whatsapp-list','synthetic-token'));
+
     const first=el('business-select').value;
     click('show-business');fill('business-form','nombre','Otro negocio');submit('business-form');
     await until(()=>has('business-name','Otro negocio'),'switch to new business');

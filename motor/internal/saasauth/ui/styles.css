@@ -96,3 +96,5 @@ fieldset{min-width:0;border:0;padding:0;margin:0}
 #whatsapp-form input:disabled,#whatsapp-form select:disabled{background:#f3f6f4;color:var(--muted);cursor:not-allowed}
 .module-nav button{min-width:0;overflow-wrap:anywhere}
 @media(max-width:360px){.module-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}}
+
+.item .pill.verified{background:#e5f4eb;color:#18583a;border-color:#b8d8c7}

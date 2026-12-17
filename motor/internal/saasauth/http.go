@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/michiTrader/dropshipper/motor/internal/saascloud"
 	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
 )
 
@@ -32,11 +33,13 @@ type pendingLogin struct {
 }
 
 type Server struct {
-	origin   string
-	registry *tenancy.Registry
-	provider Provider
-	mu       sync.Mutex
-	pending  map[string]pendingLogin
+	origin        string
+	registry      *tenancy.Registry
+	provider      Provider
+	mu            sync.Mutex
+	pending       map[string]pendingLogin
+	cloudVerifier saascloud.Verifier
+	cloudKey      []byte
 }
 
 func ValidateOrigin(origin string) error {
@@ -124,6 +127,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/workspaces/{id}/whatsapp-connections/{connection}", s.getWhatsApp)
 	mux.HandleFunc("PUT /api/workspaces/{id}/whatsapp-connections/{connection}", s.saveWhatsApp)
 	mux.HandleFunc("DELETE /api/workspaces/{id}/whatsapp-connections/{connection}", s.disableWhatsApp)
+	mux.HandleFunc("PUT /api/workspaces/{id}/whatsapp-connections/{connection}/cloud", s.verifyWhatsAppCloud)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")

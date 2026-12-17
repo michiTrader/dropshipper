@@ -1,8 +1,10 @@
 package saasauth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/michiTrader/dropshipper/motor/internal/saascloud"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +14,22 @@ import (
 
 	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
 )
+
+type mockCloudVerifier struct{ calls int }
+
+func (v *mockCloudVerifier) Verify(_ context.Context, id, token, expected string) error {
+	v.calls++
+	if token != "synthetic-token-for-tests-12345" {
+		return saascloud.ErrVerificationFailed
+	}
+	if id != "123456789" {
+		return saascloud.ErrPhoneMismatch
+	}
+	if expected != "+12025550101" {
+		return saascloud.ErrPhoneMismatch
+	}
+	return nil
+}
 
 func TestWhatsAppRegistryAPI(t *testing.T) {
 	ctx := context.Background()
@@ -118,7 +136,39 @@ func TestWhatsAppRegistryAPI(t *testing.T) {
 	if !strings.Contains(edited.Body.String(), "Ventas actualizadas") {
 		t.Fatal("name not updated")
 	}
+	cloud := base(w1) + "/" + one.ID + "/cloud"
+	body := `{"phone_number_id":"123456789","access_token":"synthetic-token-for-tests-12345"}`
+	req("PUT", cloud, body, sa, origin, 503)
+	verifier := &mockCloudVerifier{}
+	if err := server.ConfigureWhatsAppCloud(bytes.Repeat([]byte{3}, 32), verifier); err != nil {
+		t.Fatal(err)
+	}
+	req("PUT", cloud, body, sb, origin, 404)
+	req("PUT", base(w2)+"/"+one.ID+"/cloud", body, sa, origin, 404)
+	req("PUT", cloud, body, sa, "https://foreign.example", 403)
+	req("PUT", base(w1)+"/"+two.ID+"/cloud", body, sa, origin, 400)
+	req("PUT", cloud, strings.Replace(body, "}", `,"extra":true}`, 1), sa, origin, 400)
+	if verifier.calls != 0 {
+		t.Fatal("provider contacted before validation")
+	}
+	req("PUT", cloud, strings.Replace(body, "123456789", "987654321", 1), sa, origin, 422)
+	req("PUT", cloud, strings.Replace(body, "synthetic-token-for-tests-12345", "bad-token", 1), sa, origin, 502)
+	for _, response := range []*httptest.ResponseRecorder{
+		req("PUT", cloud, body, sa, origin, 200),
+		req("GET", base(w1), "", sa, "", 200),
+	} {
+		if !strings.Contains(response.Body.String(), `"configurado":true`) || strings.Contains(response.Body.String(), "synthetic-token") || strings.Contains(response.Body.String(), "access_token") {
+			t.Fatal("invalid or leaking response")
+		}
+	}
+	if strings.Contains(req("GET", base(w3), "", sb, "", 200).Body.String(), `"configurado":true`) {
+		t.Fatal("verification mixed workspaces")
+	}
+	otherCloud := base(w3) + "/" + otherPending.ID + "/cloud"
+	req("PUT", otherCloud, body, sb, origin, 409)
 	req("DELETE", base(w1)+"/"+one.ID, "", sa, origin, 204)
+	req("PUT", cloud, body, sa, origin, 400)
+	req("PUT", otherCloud, body, sb, origin, 200)
 	req("DELETE", base(w1)+"/"+one.ID, "", sa, origin, 204)
 	disabled := req("GET", base(w1)+"/"+one.ID, "", sa, "", 200)
 	if !strings.Contains(disabled.Body.String(), `"estado":"disabled"`) {

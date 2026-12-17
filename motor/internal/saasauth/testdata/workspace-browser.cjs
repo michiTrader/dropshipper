@@ -81,6 +81,14 @@ const assert = require('node:assert/strict');
     await page.locator('#whatsapp-form [name=nombre]').fill('Ventas actualizadas');
     await page.locator('#whatsapp-form button[type=submit]').click();
     await page.locator('#whatsapp-list').getByRole('heading',{name:'Ventas actualizadas'}).waitFor();
+    await page.locator('#whatsapp-list article').filter({hasText:'Ventas actualizadas'}).getByRole('button',{name:'Verificar API'}).click();
+    await page.locator('#cloud-form [name=phone_number_id]').fill('123456789');
+    await page.locator('#cloud-form [name=access_token]').fill('synthetic-token-for-tests-12345');
+    await page.locator('#cloud-form button[type=submit]').click();
+    await page.locator('#whatsapp-list').getByText('API verificada',{exact:true}).waitFor();
+    assert.equal(await page.locator('#cloud-form [name=access_token]').inputValue(),'');
+    assert(!(await page.locator('#whatsapp-list').innerText()).includes('synthetic-token'));
+
     await page.locator('#new-whatsapp').click();
     await page.locator('#whatsapp-form [name=nombre]').fill('Duplicado');
     await page.locator('#whatsapp-form [name=telefono]').fill('+12025550101');

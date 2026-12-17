@@ -47,3 +47,36 @@ No existe reactivación ni cambio del teléfono/método en esta primera etapa.
 
 Pruebas: `go test ./internal/tenancy ./internal/saasauth` y las pruebas
 opcionales de interfaz documentadas en SAAS-CLIENTES-PEDIDOS.md.
+
+## Fase v5: verificación de API y almacén cifrado
+
+La fase inicial descrita arriba se amplía con una verificación previa al
+runtime. El propietario puede verificar una conexión pendiente de tipo
+`cloud_api` en la interfaz del negocio. El endpoint
+`PUT /api/workspaces/{id}/whatsapp-connections/{connection}/cloud`
+acepta únicamente `phone_number_id` y `access_token`. Se comprueba por
+HTTPS con Graph (GET de id y display_phone_number), sin mutaciones en Meta.
+La identidad devuelta debe coincidir con el ID y número internacional.
+Se conserva el estado pending, con información separada de la verificación;
+no se garantiza que el token continúe vigente o permita enviar mensajes.
+
+La migración v5 añade credenciales cifradas con AES-256-GCM, nonces aleatorios
+y AAD ligado al negocio, conexión e identidad. Sólo una identidad verificada
+por ID o teléfono puede estar reservada globalmente. Desactivar libera esa
+reserva y borra la credencial local en la misma transacción (no revoca el
+token del proveedor ni elimina posibles copias históricas). Un nuevo token
+para el mismo ID exige una nueva verificación. No se devuelve el token a
+clientes y los errores del proveedor son genéricos.
+
+Configuración opcional del servicio: `SAAS_WHATSAPP_KEY` (32 bytes aleatorios
+codificados en Base64) y `SAAS_WHATSAPP_GRAPH_VERSION` (versión de Graph
+soportada y explícita). Ambas ausentes deshabilitan la verificación; si sólo
+una existe, el arranque falla. Mantener la clave estable en un almacén seguro,
+separado de las copias de la base de datos, con permisos limitados. No introducir
+credenciales reales en chats, logs ni Git. La rotación de clave automática no
+está implementada; perderla impide recuperar tokens anteriores.
+
+No se ha conectado Meta en vivo. Pruebas con proveedor simulado:
+`go test ./internal/tenancy ./internal/saascloud ./internal/saasauth`.
+Pendientes: QR/Web, webhooks autenticados, deduplicación, cola y workers,
+límites, envío y recepción, pruebas reales autorizadas y despliegue.

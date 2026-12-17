@@ -1,11 +1,11 @@
 'use strict';
-const whatsappState={offset:0,listGeneration:0,editing:null};
+const whatsappState={offset:0,listGeneration:0,editing:null,cloudEditing:null};
 const whatsappPageSize=25;
 const whatsappChannels={cloud_api:'API oficial de WhatsApp',web:'WhatsApp Web (QR)'};
 function whatsappPath(w,id){return operationPath(w,'whatsapp-connections',id)}
 function whatsappCurrent(w,g){return operations.module==='whatsapp'&&operationCurrent(w,g)}
 function resetWhatsApp(){
-  whatsappState.offset=0;whatsappState.listGeneration++;closeWhatsAppEditor();
+  whatsappState.offset=0;whatsappState.listGeneration++;closeWhatsAppEditor();closeCloudEditor();
   $('whatsapp-list').replaceChildren();
   $('whatsapp-count').textContent='';$('whatsapp-page').textContent='';
   $('whatsapp-prev').disabled=true;$('whatsapp-next').disabled=true;
@@ -27,7 +27,7 @@ function setWhatsAppFormBusy(busy){
 }
 function openWhatsAppEditor(connection=null){
   if(operations.busy||operations.module!=='whatsapp'||state.active?.rol!=='owner'||(connection&&connection.estado!=='pending'))return;
-  const f=$('whatsapp-form');f.reset();whatsappState.editing=connection?.id||null;
+  closeCloudEditor();const f=$('whatsapp-form');f.reset();whatsappState.editing=connection?.id||null;
   if(connection){
     f.elements.nombre.value=connection.nombre;f.elements.telefono.value=connection.telefono;f.elements.canal.value=connection.canal;
   }
@@ -40,14 +40,17 @@ function renderWhatsApp(rows,w,g,list){
   list.replaceChildren();
   for(const c of rows){
     const row=node('article',undefined,'item'),info=node('div');
-    const pending=c.estado==='pending',disabled=c.estado==='disabled';
+    const pending=c.estado==='pending',disabled=c.estado==='disabled',verified=pending&&c.api?.configurado===true;
     info.append(
-      node('span',pending?'Pendiente de vincular':disabled?'Desactivado':'Estado desconocido','pill '+(pending?'pending':'disabled')),
+      node('span',verified?'API verificada':pending?'Pendiente de vincular':disabled?'Desactivado':'Estado desconocido','pill '+(verified?'verified':pending?'pending':'disabled')),
       node('h3',c.nombre),node('p',c.telefono),node('p',whatsappChannels[c.canal]||'Método desconocido')
     );
+    if(verified)info.append(node('p','Mensajes no habilitados.'));
+    if(pending&&c.canal==='cloud_api'&&!c.api_disponible)info.append(node('p','Verificación de API no habilitada en el servidor.'));
     row.append(info);
     if(w.rol==='owner'&&pending){
       const actions=node('div',undefined,'item-actions');
+      if(c.canal==='cloud_api'&&c.api_disponible)actions.append(makeButton(verified?'Actualizar API':'Verificar API',()=>{if(whatsappCurrent(w,g))openCloudEditor(c)}));
       actions.append(makeButton('Editar',()=>{if(whatsappCurrent(w,g))openWhatsAppEditor(c)}),
         makeButton('Desactivar',()=>disableWhatsApp(w,c,g),'archive'));
       row.append(actions);
@@ -104,7 +107,8 @@ async function saveWhatsApp(e){
 }
 async function disableWhatsApp(w,c,g){
   if(!whatsappCurrent(w,g)||w.rol!=='owner'||c.estado!=='pending'||operations.busy)return;
-  if(!confirm('¿Desactivar «'+c.nombre+'»? El registro se conservará en este negocio y no podrá reactivarse desde esta pantalla.'))return;
+  if(!confirm('¿Desactivar «'+c.nombre+'»? Se eliminará su credencial local si existe, el registro se conservará y no se podrá reactivar desde esta pantalla.'))return;
+  closeCloudEditor();
   operations.busy=true;setWhatsAppFormBusy(true);notice();
   try{
     await api(whatsappPath(w,c.id),'DELETE');
@@ -114,12 +118,39 @@ async function disableWhatsApp(w,c,g){
   }catch(e){if(whatsappCurrent(w,g))whatsappError(e)}
   finally{if(whatsappCurrent(w,g)){operations.busy=false;setWhatsAppFormBusy(false)}}
 }
+function closeCloudEditor(){
+  whatsappState.cloudEditing=null;const f=$('cloud-form');f.reset();for(const e of f.elements)e.disabled=false;$('cloud-connection-name').textContent='';visible('cloud-editor',false);
+}
+function openCloudEditor(c){
+  if(operations.busy||operations.module!=='whatsapp'||state.active?.rol!=='owner'||c.canal!=='cloud_api'||c.estado!=='pending'||!c.api_disponible)return;
+  closeWhatsAppEditor();closeCloudEditor();whatsappState.cloudEditing=c.id;
+  $('cloud-connection-name').textContent=c.nombre+' · '+c.telefono;
+  const f=$('cloud-form');f.elements.phone_number_id.value=c.api?.phone_number_id||'';visible('cloud-editor',true);f.elements.phone_number_id.focus();
+}
+async function verifyCloud(e){
+  e.preventDefault();
+  const w=state.active,g=operations.generation,id=whatsappState.cloudEditing,f=e.currentTarget;
+  if(!w||!whatsappCurrent(w,g)||w.rol!=='owner'||!id||operations.busy)return;
+  const phoneID=f.elements.phone_number_id.value.trim(),token=f.elements.access_token.value;
+  if(!/^[1-9][0-9]{0,31}$/.test(phoneID)||!token||token.length>4096||!/^[A-Za-z0-9._~+/-]+=*$/.test(token)){f.elements.access_token.value='';notice('Escribe un identificador y una credencial válidos.',true);return}
+  // Clear the write-only secret from the DOM before starting the network request.
+  f.elements.access_token.value='';operations.busy=true;for(const input of f.elements)input.disabled=true;notice();
+  try{
+    await api(whatsappPath(w,id)+'/cloud','PUT',{phone_number_id:phoneID,access_token:token});
+    if(!whatsappCurrent(w,g))return;
+    closeCloudEditor();const loaded=await loadWhatsApp();
+    if(whatsappCurrent(w,g)&&loaded)notice('Identidad verificada y credencial cifrada. Mensajes aún no habilitados.');
+  }catch(err){if(whatsappCurrent(w,g))flagError(err)}
+  finally{if(whatsappCurrent(w,g)){operations.busy=false;for(const input of f.elements)input.disabled=false}}
+}
 function setupWhatsApp(){
+  $('cloud-form').addEventListener('submit',verifyCloud);
+  $('cancel-cloud').addEventListener('click',()=>{if(!operations.busy)closeCloudEditor()});
   $('new-whatsapp').addEventListener('click',()=>openWhatsAppEditor());
   $('cancel-whatsapp').addEventListener('click',()=>{if(!operations.busy)closeWhatsAppEditor()});
   $('whatsapp-form').addEventListener('submit',saveWhatsApp);
   for(const [suffix,delta] of [['prev',-1],['next',1]])$('whatsapp-'+suffix).addEventListener('click',()=>{
     if(operations.module!=='whatsapp'||!canLeaveOperations())return;
-    closeWhatsAppEditor();whatsappState.offset=Math.max(0,whatsappState.offset+delta*whatsappPageSize);loadWhatsApp()
+    closeWhatsAppEditor();closeCloudEditor();whatsappState.offset=Math.max(0,whatsappState.offset+delta*whatsappPageSize);loadWhatsApp()
   });
 }

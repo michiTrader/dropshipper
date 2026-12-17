@@ -29,7 +29,16 @@ func (s *Server) listWhatsApp(w http.ResponseWriter, r *http.Request) {
 		whatsappError(w, err)
 		return
 	}
-	sendJSON(w, http.StatusOK, out)
+	views := make([]whatsappView, 0, len(out))
+	for _, c := range out {
+		v, err := s.whatsappView(r, u.ID, r.PathValue("id"), c)
+		if err != nil {
+			whatsappError(w, err)
+			return
+		}
+		views = append(views, v)
+	}
+	sendJSON(w, http.StatusOK, views)
 }
 
 func (s *Server) getWhatsApp(w http.ResponseWriter, r *http.Request) {

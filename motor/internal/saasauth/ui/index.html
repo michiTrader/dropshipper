@@ -111,7 +111,7 @@
 </div>
 <div id="whatsapp" hidden>
 <div class="module-heading"><h2>WhatsApp</h2><button id="new-whatsapp" type="button" class="primary">+ Añadir número</button></div>
-<p class="whatsapp-help">Registra números diferentes para este negocio. La vinculación por QR y la configuración de la API están pendientes: aún no se enviarán ni recibirán mensajes.</p>
+<p class="whatsapp-help">Registra números de este negocio y verifica la identidad de la API oficial cuando esté habilitada. La vinculación por QR y la entrega de mensajes siguen pendientes.</p>
 <div class="card editor" id="whatsapp-editor" hidden>
 <form id="whatsapp-form" method="post">
 <h2 id="whatsapp-editor-title">Nuevo número</h2>
@@ -122,6 +122,19 @@
 </div>
 <small id="whatsapp-immutable-help" hidden>El teléfono y el método no se pueden cambiar de una conexión registrada.</small>
 <div class="actions"><button class="primary" type="submit">Guardar número</button><button id="cancel-whatsapp" type="button" class="quiet">Cancelar</button></div>
+</form>
+</div>
+<div class="card editor" id="cloud-editor" hidden>
+<form id="cloud-form" method="post" autocomplete="off">
+<h2>Verificar API oficial</h2>
+<p id="cloud-connection-name"></p>
+<p>Comprueba el número con el proveedor y cifra su credencial. No habilita el envío ni la recepción de mensajes.</p>
+<div class="form-grid">
+<label>ID del número de teléfono<input name="phone_number_id" inputmode="numeric" pattern="[1-9][0-9]{0,31}" maxlength="32" required autocomplete="off"></label>
+<label>Token de acceso<input name="access_token" type="password" maxlength="4096" required autocomplete="new-password"></label>
+</div>
+<small>El token nunca se vuelve a mostrar. Usa únicamente credenciales autorizadas de esta conexión.</small>
+<div class="actions"><button class="primary" type="submit">Verificar y guardar</button><button id="cancel-cloud" type="button" class="quiet">Cancelar</button></div>
 </form>
 </div>
 <div class="card list-card">

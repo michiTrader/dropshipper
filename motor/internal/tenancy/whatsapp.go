@@ -173,7 +173,9 @@ func (r *Registry) SaveWhatsAppConnection(ctx context.Context, userID, workspace
 }
 
 // DisableWhatsAppConnection is idempotent and does not delete metadata or
-// release the local metadata constraint. No provider session exists to disconnect.
+// release the local metadata constraint. It removes the encrypted Cloud API
+// credential and verified identity claim in the same transaction. No provider
+// session is running in this pilot, so there is nothing external to disconnect.
 func (r *Registry) DisableWhatsAppConnection(ctx context.Context, userID, workspaceID, id string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -195,6 +197,9 @@ func (r *Registry) DisableWhatsAppConnection(ctx context.Context, userID, worksp
 	}
 	if n == 0 {
 		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM saas_whatsapp_cloud_credentials WHERE workspace_id=? AND connection_id=?", workspaceID, id); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

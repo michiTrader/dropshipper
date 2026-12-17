@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"log"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/michiTrader/dropshipper/motor/internal/saasauth"
+	"github.com/michiTrader/dropshipper/motor/internal/saascloud"
 	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
 )
 
@@ -42,6 +44,21 @@ func run() error {
 	service, err := saasauth.New(origin, registry, google)
 	if err != nil {
 		return err
+	}
+	// Optional pilot feature. Refuse incomplete configuration and never log secrets.
+	if encodedKey, version := os.Getenv("SAAS_WHATSAPP_KEY"), os.Getenv("SAAS_WHATSAPP_GRAPH_VERSION"); encodedKey != "" || version != "" {
+		key, e := base64.StdEncoding.Strict().DecodeString(encodedKey)
+		if e != nil || len(key) != 32 {
+			return errors.New("configuración de cifrado WhatsApp inválida")
+		}
+		verifier, e := saascloud.NewVerifier(version)
+		if e != nil {
+			return errors.New("configuración Graph API inválida")
+		}
+		if e = service.ConfigureWhatsAppCloud(key, verifier); e != nil {
+			return e
+		}
+		clear(key)
 	}
 	server := &http.Server{
 		Addr: "127.0.0.1:18081", Handler: service.Handler(),

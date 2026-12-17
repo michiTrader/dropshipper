@@ -1,6 +1,7 @@
 package saasauth
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,9 @@ func TestWorkspaceBrowser(t *testing.T) {
 	defer server.Close()
 	s, err := New(server.URL, r, &mockProvider{})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfigureWhatsAppCloud(bytes.Repeat([]byte{3}, 32), &mockCloudVerifier{}); err != nil {
 		t.Fatal(err)
 	}
 	handler = s.Handler()
