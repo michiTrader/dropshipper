@@ -391,9 +391,13 @@ details[open] > summary { color: var(--text); }
 .chat-head .who { flex: 1; min-width: 150px; }
 .chat-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 18px 14px; }
 .chat-body, .phone-body { flex: 1; min-height: 0; overflow: auto; padding: 18px; display: flex; flex-direction: column; gap: 8px; background: var(--inset); box-shadow: var(--sink); overscroll-behavior: contain; }
-.chat-input { display: flex; align-items: flex-end; gap: 10px; padding: 12px 16px 14px; border-top: 1px solid var(--hairline); }
-.chat-input textarea { flex: 1; min-width: 0; min-height: var(--h); max-height: 140px; border-radius: 22px; padding: 11px 16px; resize: none; field-sizing: content; }
-.chat-input .btn-send { flex: none; }
+/* The draft action must never compete with the message field for width. */
+.chat-input { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; flex: none; min-width: 0; gap: 10px; padding: 12px 16px 14px; border-top: 1px solid var(--hairline); }
+.chat-input #chatAssist { grid-column: 1 / -1; justify-self: start; max-width: 100%; min-height: var(--h); height: auto; padding-block: 10px; white-space: normal; }
+.chat-input #chatAttach { grid-column: 1; }
+.chat-input #chatFile[hidden] { display: none; }
+.chat-input textarea { grid-column: 2; width: 100%; min-width: 0; min-height: var(--h); max-height: 140px; border-radius: 22px; padding: 11px 16px; resize: none; field-sizing: content; }
+.chat-input .btn-send { grid-column: 3; }
 .chat-drop-hint { display: none; pointer-events: none; }
 .chat-dropping .chat-drop-hint { position: absolute; inset: 12px; z-index: 2; display: grid; place-items: center; padding: 16px; text-align: center; border-radius: 20px; background: var(--surface); box-shadow: var(--sink); color: var(--accent); font-weight: 700; }
 .chat-attachment-preview { display: block; width: auto; max-width: 100%; max-height: 55vh; margin: 12px auto; }
@@ -524,7 +528,11 @@ details[open] > summary { color: var(--text); }
   .chat-actions { padding: 6px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l)); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0; }
   .chat-actions > * { flex: none; }
   .chat-body { padding: 14px calc(12px + var(--safe-r)) 14px calc(12px + var(--safe-l)); }
-  .chat-input { padding: 10px calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l)); gap: 8px; }
+  .chat-input { padding: 8px calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l)); gap: 8px; }
+  .chat-input #chatAssist { min-height: var(--h-sm); font-size: 14px; padding: 8px 12px; }
+  .chat-input textarea { font-size: 16px; }
+  .paused-bar { padding: 8px calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l)); gap: 8px; font-size: 13px; flex-wrap: nowrap; }
+  .paused-bar #chatResume2 { flex: 0 0 auto; max-width: 46%; height: auto; min-height: var(--h-sm); padding: 8px 10px; white-space: normal; }
   .chat-laia { display: inline-flex !important; }
   .msg { max-width: 88%; }
   .sim-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
