@@ -82,7 +82,10 @@ func TestEmailRequiredNotCedula(t *testing.T) {
 func TestPromptHumanPersonaAndNoCedula(t *testing.T) {
 	r := newRig(t, manualNegocio())
 	r.llm.push(text("Hola"))
-	r.say(t, "sim-persona", "hola")
+	r.say(t, "sim-persona", "quiero información de las gomitas")
+	if len(r.llm.seen) == 0 {
+		t.Fatal("el modelo no recibió una solicitud")
+	}
 	sys := r.llm.seen[0].Messages[0].Content
 	for _, want := range []string{"persona real", "NO pidas la cédula", "déjame verificar"} {
 		if !strings.Contains(sys, want) {
@@ -99,7 +102,7 @@ func TestPromptHumanPersonaAndNoCedula(t *testing.T) {
 func TestThinkingNeverReachesCustomer(t *testing.T) {
 	r := newRig(t, manualNegocio())
 	r.llm.push(text("Hola Ana"))
-	r.say(t, "sim-think", "hola")
+	r.say(t, "sim-think", "quiero información de las gomitas")
 	for _, m := range lastOut(t, r.st, "sim-think") {
 		if strings.Contains(m.Body, "think>") {
 			t.Fatalf("filtración: %q", m.Body)

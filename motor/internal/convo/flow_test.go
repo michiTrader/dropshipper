@@ -146,8 +146,8 @@ func TestFlowMedellinCOD(t *testing.T) {
 
 	r.llm.push(text("¡Hola! Soy Sofi 😊\n\n¿Cómo has estado durmiendo?"))
 	r.say(t, phone, "Hola, info de las gomitas")
-	if out := lastOut(t, r.st, phone); len(out) != 1 || out[0].Sender != store.SenderAI || !strings.Contains(out[0].Body, "durmiendo") {
-		t.Fatalf("expected one AI message preserving the answer, got %+v", out)
+	if out := lastOut(t, r.st, phone); len(out) != 2 || out[0].Sender != store.SenderAI || out[1].Sender != store.SenderAI || !strings.Contains(out[0].Body, "Soy Sofi") || !strings.Contains(out[1].Body, "durmiendo") {
+		t.Fatalf("expected two AI bubbles preserving the answer, got %+v", out)
 	}
 
 	r.llm.push(
@@ -157,7 +157,7 @@ func TestFlowMedellinCOD(t *testing.T) {
 		}),
 		text("Perfecto Ana, este es tu resumen..."),
 	)
-	r.say(t, phone, "Ana María Restrepo, cc 1036123456, ...")
+	r.say(t, phone, "Quiero comprar 2x. Mis datos: Ana María Restrepo, cc 1036123456, ...")
 	o, err := r.st.OpenOrderFor(ctx, phone)
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +388,7 @@ func TestAIErrorPublishesListoAndAlert(t *testing.T) {
 	defer stop()
 
 	phone := "573001112233"
-	if err := r.eng.HandleInbound(context.Background(), Inbound{Phone: phone, Kind: "text", Text: "hola", Simulated: true}); err != nil {
+	if err := r.eng.HandleInbound(context.Background(), Inbound{Phone: phone, Kind: "text", Text: "quiero información de las gomitas", Simulated: true}); err != nil {
 		t.Fatal(err)
 	}
 	var seen []string

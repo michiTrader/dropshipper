@@ -30,6 +30,8 @@ import (
 // MaxToolRounds bounds one answer (guards against a model that never stops).
 const MaxToolRounds = 6
 
+var freeShippingMention = regexp.MustCompile(`\b(?:envio (?:es |esta )?(?:gratis|incluido|sin costo)|sin costo de envio)\b`)
+
 // Seller is the WhatsApp sales agent.
 type Seller struct {
 	LLM                 llm.Completer
@@ -119,7 +121,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 	format := func(text string) []string {
 		withPayment := introduceCOD(text, introPayment)
 		paymentLine := codIntroduction
-		if introFreeShipping && !strings.Contains(productWords(text), "envio gratis") && !strings.Contains(productWords(text), "envio incluido") {
+		if introFreeShipping && !freeShippingMention.MatchString(productWords(text)) {
 			paymentLine = paymentAndShipping(catalog.Product{})
 			if strings.Contains(withPayment, codIntroduction) {
 				withPayment = strings.Replace(withPayment, codIntroduction, paymentLine, 1)
@@ -135,7 +137,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		return bubbles
 	}
 	if unreadableVoice {
-		return Reply{Bubbles: format("La nota de voz no se pudo leer. ¿Me escribes qué quieres saber y te ayudo por aquí? 😊")}, nil
+		return Reply{Bubbles: []string{"No pude leer tu audio. ¿Me escribes qué necesitas?"}}, nil
 	}
 	if reply := socialReply(customerTurnText(history), explicitGreeting); reply != "" {
 		return Reply{Bubbles: format(reply)}, nil
@@ -181,8 +183,10 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		return Reply{Bubbles: format(askProduct)}, nil
 	}
 	if reply, handled := s.directVideo(ctx, turn, product.SKU); handled {
-		if (explicitGreeting != "" || introPayment) && len(reply.Bubbles) > 0 {
-			reply.Bubbles = format(strings.Join(reply.Bubbles, "\n\n"))
+		// A media request is not a purchase question. Do not append shipping
+		// or payment copy when we are simply explaining that a video is unavailable.
+		if explicitGreeting != "" && len(reply.Bubbles) > 0 {
+			reply.Bubbles = sellerMessage(strings.Join(reply.Bubbles, "\n\n"), n, continuing, explicitGreeting)
 		}
 		return reply, nil
 	}

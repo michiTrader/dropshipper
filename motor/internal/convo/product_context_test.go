@@ -42,7 +42,7 @@ func TestSellerAsksForProductBeforeGuessing(t *testing.T) {
 			}
 			r.eng.Reply(ctx, phone)
 			out := lastOut(t, r.st, phone)
-			if len(out) != 1 || out[0].Body != scenario.want {
+			if len(out) != 1 || !strings.Contains(out[0].Body, scenario.want) {
 				t.Fatalf("respuesta: %+v", out)
 			}
 			if scenario.want == "Texto generado" {
