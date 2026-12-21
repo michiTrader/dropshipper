@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -29,6 +30,8 @@ type PersonaSituations struct {
 	Reclamo   string `yaml:"reclamo" json:"reclamo"`
 	Audio     string `yaml:"audio" json:"audio"`
 	Compra    string `yaml:"compra" json:"compra"`
+	Producto  string `yaml:"producto" json:"producto"`
+	SinDatos  string `yaml:"sin_datos" json:"sin_datos"`
 }
 
 type personaChoice struct {
@@ -43,12 +46,13 @@ var profiles = map[string]string{
 	"consultivo":    "Escucha las necesidades y ofrece orientación relevante, sin presionar ni prolongar una consulta simple.",
 	"profesional":   "Tono formal y preciso, sin distancia innecesaria.",
 	"tecnico":       "Explica características verificadas con precisión y describe los términos cuando sea útil.",
+	"adaptativo":    "Adapta la extensión y formalidad al cliente; si pregunta algo concreto responde primero ese dato, sin imitar errores, agresiones ni familiaridad inapropiada.",
 	"personalizado": "Sigue solamente las preferencias de estilo seleccionadas.",
 }
 
 func (p Persona) choices() []personaChoice {
 	return []personaChoice{
-		{"longitud", p.Estilo.Longitud, map[string]string{"breve": "Una frase si basta; respuestas breves.", "normal": "Desarrolla solo lo necesario.", "detallada": "Explica con más detalle cuando el cliente lo solicita; no agregues información no pertinente."}},
+		{"longitud", p.Estilo.Longitud, map[string]string{"breve": "Una frase si basta; respuestas breves.", "normal": "Desarrolla solo lo necesario.", "espejo": "Ajusta la extensión al mensaje y a la consulta del cliente; si escribió poco, responde de forma concisa; si pidió detalle, amplía lo necesario.", "detallada": "Explica con más detalle cuando el cliente lo solicita; no agregues información no pertinente."}},
 		{"trato", p.Estilo.Trato, map[string]string{"tu": "Usa tú, con respeto.", "usted": "Usa usted, con respeto.", "adaptar": "Adapta el tratamiento tú/usted al cliente."}},
 		{"calidez", p.Estilo.Calidez, map[string]string{"sobria": "Sé sobrio y educado.", "cordial": "Sé cordial y amable.", "cercana": "Ofrece atención cálida sin fingir una relación personal."}},
 		{"emojis", p.Estilo.Emojis, map[string]string{"ninguno": "Evita emojis en las respuestas.", "discretos": "Puedes usar algún emoji discreto.", "expresivos": "Usa como máximo dos emojis pertinentes; omítelos en reclamos y cancelaciones."}},
@@ -64,6 +68,8 @@ func (p Persona) choices() []personaChoice {
 		{"reclamo", p.Situaciones.Reclamo, map[string]string{"breve": "Reconoce el problema y deriva al equipo humano.", "empatica": "Reconoce la molestia, explica el siguiente paso y deriva al equipo humano."}},
 		{"audio", p.Situaciones.Audio, map[string]string{"texto": "Si no hay otra pregunta escrita y no entiendes un audio, pide que lo escriba.", "reintento": "Si no hay otra pregunta escrita y no entiendes un audio, ofrece escribirlo o reenviar la nota."}},
 		{"compra", p.Situaciones.Compra, map[string]string{"pasos": "Cuando hay intención explícita de comprar, pide los datos faltantes por pasos.", "resumen": "Cuando hay intención explícita de comprar, presenta en una lista corta los datos faltantes y solicita la confirmación final."}},
+		{"producto", p.Situaciones.Producto, map[string]string{"preguntar": "Si no hay contexto inequívoco para una consulta sobre un producto, pregunta cuál producto busca; nunca adivines el producto.", "opciones": "Si no hay contexto inequívoco, menciona hasta dos opciones verificadas del catálogo cuando sea útil y pregunta cuál producto busca; nunca adivines."}},
+		{"sin_datos", p.Situaciones.SinDatos, map[string]string{"reconocer": "Si no hay información verificable para resolver una consulta, reconoce que falta confirmarla. No inventes detalles.", "humano": "Si no hay información verificable, reconoce que falta confirmarla y ofrece al cliente atención humana; no inventes detalles ni prometas tiempos."}},
 	}
 }
 
@@ -97,5 +103,33 @@ func (p Persona) PromptPreferences() string {
 			fmt.Fprintf(&b, "- %s\n", instruction)
 		}
 	}
+	return b.String()
+}
+
+// PreferenceSchemaPrompt enumerates the same options enforced by validation.
+// It is for Laia's proposal model, which can only produce a bounded patch.
+func PreferenceSchemaPrompt() string {
+	sortedKeys := func(values map[string]string) string {
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		return strings.Join(keys, ", ")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "perfil: %s\n", sortedKeys(profiles))
+	style, situations := []string{}, []string{}
+	for _, c := range (Persona{}).choices() {
+		line := c.name + ": " + sortedKeys(c.options)
+		switch c.name {
+		case "longitud", "trato", "calidez", "emojis", "idioma", "saludo":
+			style = append(style, line)
+		default:
+			situations = append(situations, line)
+		}
+	}
+	fmt.Fprintf(&b, "estilo: {\n%s\n}\n", strings.Join(style, ";\n"))
+	fmt.Fprintf(&b, "situaciones: {\n%s\n}", strings.Join(situations, ";\n"))
 	return b.String()
 }

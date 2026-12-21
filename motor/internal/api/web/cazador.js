@@ -148,14 +148,16 @@ function drawDropkiller(connected) {
   if (!form) return;
   $('#dkQuery', panel).oninput = (event) => {
     CZ.search.query = event.target.value;
+    CZ.search.error = '';
     persistDkSearch();
-    updateRankButton();
+    drawDkResults();
   };
   for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
     $(id, panel).onchange = (event) => {
       CZ.search[key] = event.target.value;
+      CZ.search.error = '';
       persistDkSearch();
-      updateRankButton();
+      drawDkResults();
     };
   }
   form.onsubmit = (event) => {
@@ -176,6 +178,7 @@ function updateRankButton() {
 async function runDkSearch(suggest, append = false) {
   if (CZ.running) return;
   const previous = CZ.search.result;
+  if (append && (!previous || !matchesDkSearch(previous) || !previous.cursor_siguiente)) return;
   const request = { suggest, query: append ? previous.query : CZ.search.query.trim(),
     nicho: (append ? previous.nicho : CZ.search.nicho) || '',
     temporada: (append ? previous.temporada : CZ.search.temporada) || '' };
@@ -217,6 +220,11 @@ function drawDkResults() {
   const progress = CZ.running ? `<p class="small muted"><span class="spin"></span> ${CZ.running.suggest ? 'Buscando candidatos y verificando sus datos…' : 'Buscando en Dropkiller…'}</p>` : '';
   const error = CZ.search.error ? `<p class="small">${esc(CZ.search.error)}</p>` : '';
   const result = CZ.search.result;
+  const changed = result && !matchesDkSearch(result);
+  if (changed) {
+    results.innerHTML = progress + error + '<p class="small muted" role="status">Cambiaste la búsqueda o los filtros. Pulsa Buscar para ver las coincidencias actuales.</p>';
+    return;
+  }
   if (!result) {
     results.innerHTML = progress + error;
     return;
@@ -664,14 +672,7 @@ async function openCandidateMedia(candidate, button) {
           } catch (err) { toast(err.message, true); }
         });
       };
-      for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
-    $(id, panel).onchange = (event) => {
-      CZ.search[key] = event.target.value;
-      persistDkSearch();
-      updateRankButton();
-    };
-  }
-  form.onsubmit = (event) => {
+      form.onsubmit = (event) => {
         event.preventDefault();
         busy(form.querySelector('button'), async () => {
           try {
@@ -737,14 +738,7 @@ async function openResearchLanding(candidate, button) {
         copyShopify.disabled = false;
       }
       if (result) showLanding();
-      for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
-    $(id, panel).onchange = (event) => {
-      CZ.search[key] = event.target.value;
-      persistDkSearch();
-      updateRankButton();
-    };
-  }
-  form.onsubmit = (event) => {
+      form.onsubmit = (event) => {
         event.preventDefault();
         if ($('#czLandingGenerate', form).disabled) return;
         busy($('#czLandingGenerate', form), async () => {

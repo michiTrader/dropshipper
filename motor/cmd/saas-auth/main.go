@@ -76,6 +76,15 @@ func run() error {
 			return err
 		}
 	}
+	// A root-configured real worker allowlist is read-only and opt-in.
+	if raw := os.Getenv("SAAS_REAL_WORKERS"); raw != "" {
+		if os.Getenv("SAAS_SYNTHETIC_WORKSPACES") != "" || os.Getenv("SAAS_SYNTHETIC_AUTO") == "1" {
+			return errors.New("desactiva la vista sintética antes de configurar Motores reales aislados")
+		}
+		if err := configureRealWorkers(ctx, service, registry, raw); err != nil {
+			return err
+		}
+	}
 	// Optional pilot feature. Refuse incomplete configuration and never log secrets.
 	if encodedKey, version := os.Getenv("SAAS_WHATSAPP_KEY"), os.Getenv("SAAS_WHATSAPP_GRAPH_VERSION"); encodedKey != "" || version != "" {
 		key, e := base64.StdEncoding.Strict().DecodeString(encodedKey)

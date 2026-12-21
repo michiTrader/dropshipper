@@ -51,3 +51,15 @@ func (r *Registry) RealMotorForOwner(ctx context.Context, userID, workspaceID st
 	}
 	return id, err
 }
+
+// IsRealMotorReserved is a trusted operator/broker check, not an account API.
+// It verifies that a worker has a workspace binding and an existing owner.
+func (r *Registry) IsRealMotorReserved(ctx context.Context, id string) (bool, error) {
+	var found bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM saas_real_motor_bindings b
+		JOIN memberships m ON m.workspace_id=b.workspace_id
+		WHERE b.worker_id=? AND m.role='owner'
+	)`, id).Scan(&found)
+	return found, err
+}

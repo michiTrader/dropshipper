@@ -5,9 +5,9 @@ const sw = (name, title, desc, on, disabled = false) => `<label class="switch"><
 const pctField = (name, label, frac, help) => `<label class="field"><span>${label}</span><div class="suffix"><input name="${name}" type="number" step="0.5" min="0" max="100" value="${Math.round((Number(frac) || 0) * 1000) / 10}"><em>%</em></div>${help ? `<small>${help}</small>` : ''}</label>`;
 
 // Preferences are enumerated on both the UI and server. Blank means inherit.
-const personaProfiles = [['equilibrado','Equilibrado'],['directo','Directo'],['cordial','Cordial'],['consultivo','Consultivo'],['profesional','Profesional'],['tecnico','Técnico'],['personalizado','Personalizado']];
+const personaProfiles = [['equilibrado','Equilibrado'],['directo','Directo'],['cordial','Cordial'],['consultivo','Consultivo'],['profesional','Profesional'],['tecnico','Técnico'],['adaptativo','Adaptable al cliente'],['personalizado','Personalizado']];
 const personaStyles = [
-  ['longitud','Extensión',[['breve','Breve'],['normal','Normal'],['detallada','Detallada si lo necesita']]],
+  ['longitud','Extensión',[['breve','Breve'],['normal','Normal'],['espejo','Adaptarse al cliente'],['detallada','Detallada si lo necesita']]],
   ['trato','Tratamiento',[['tu','Tú'],['usted','Usted'],['adaptar','Adaptarse al cliente']]],
   ['calidez','Calidez',[['sobria','Sobria'],['cordial','Cordial'],['cercana','Cercana']]],
   ['emojis','Emojis',[['ninguno','Ninguno'],['discretos','Discretos'],['expresivos','Hasta dos']]],
@@ -25,9 +25,49 @@ const personaSituations = [
   ['reclamo','Reclamo',[['breve','Reconocer y derivar'],['empatica','Explicar y derivar']]],
   ['audio','Audio incomprensible',[['texto','Pedir texto'],['reintento','Pedir texto o reenvío']]],
   ['compra','Compra explícita',[['pasos','Datos por pasos'],['resumen','Lista corta de datos faltantes']]],
+  ['producto','Producto sin identificar',[['preguntar','Preguntar qué producto busca'],['opciones','Mostrar opciones verificadas']]],
+  ['sin_datos','Dato por confirmar',[['reconocer','Reconocer que falta confirmar'],['humano','Ofrecer atención humana']]],
 ];
 const personaSelect = (name, label, value, options, inherit = true) => `<label class="field"><span>${esc(label)}</span><select name="${esc(name)}">${inherit ? '<option value="">Automático</option>' : ''}${options.map(([key,text]) => `<option value="${esc(key)}" ${value === key ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
 const personaControls = (prefix, data, choices) => choices.map(([key,label,options]) => personaSelect(prefix + key, label, (data || {})[key], options)).join('');
+
+// Examples are deliberately local and contain no actual order, prices or
+// customer information. They illustrate a draft preference, not model output.
+function personaExamples(form) {
+  const read = name => form.elements.namedItem(name)?.value || '';
+  const profile = read('persona_perfil');
+  const formal = read('estilo_trato') === 'usted' ||
+    (read('estilo_trato') === '' && profile === 'profesional');
+  const brief = read('estilo_longitud') === 'breve' ||
+    (read('estilo_longitud') === '' && profile === 'directo');
+  const warm = read('estilo_calidez') === 'cercana' ||
+    (read('estilo_calidez') === '' && profile === 'cordial');
+  const emoji = ['discretos','expresivos'].includes(read('estilo_emojis')) ? ' 😊' : '';
+  const product = formal ? '¿Qué producto le interesa?' : '¿Qué producto te interesa?';
+  const query = '¿Cuál es el precio?';
+  const answer = read('situacion_producto') === 'opciones' ?
+    (formal ? '¿Qué producto del catálogo le interesa? Así le confirmo el precio de la opción correcta.' : '¿Qué producto del catálogo te interesa? Así te confirmo el precio de la opción correcta.') :
+    (warm && !brief ? 'Con gusto.' + emoji + ' ' : '') + product;
+  const cancel = read('situacion_cancela') === 'empatica' ? 'Entiendo. Voy a revisar la cancelación y te confirmo su estado.' : 'Entendido. Revisaré el estado de la cancelación.';
+  const unknown = read('situacion_sin_datos') === 'humano' ?
+    (formal ? 'No tengo ese dato confirmado. Si lo desea, puede atenderle una persona del equipo.' : 'No tengo ese dato confirmado. Si quieres, puede atenderte una persona del equipo.') :
+    'No tengo ese dato confirmado todavía.';
+  return [[query, answer], ['Quiero cancelar mi pedido.', formal ? cancel.replace('te confirmo','le confirmo') : cancel], ['¿Me confirmas las medidas?', unknown]];
+}
+
+function refreshPersonaExamples(form) {
+  const root = form.querySelector('#personaExampleList');
+  if (!root) return;
+  // Use text nodes, not HTML: preview remains illustrative and safe.
+  root.replaceChildren();
+  for (const [question, reply] of personaExamples(form)) {
+    const row = document.createElement('div');
+    row.style.marginBottom = '10px';
+    const q = document.createElement('p'); q.className = 'small muted'; q.textContent = 'Cliente: ' + question;
+    const a = document.createElement('p'); a.textContent = reply;
+    row.append(q, a); root.append(row);
+  }
+}
 
 async function renderAjustes() {
   const [cfg, status] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
@@ -47,6 +87,14 @@ async function renderAjustes() {
         </div>
         <details style="margin-top:12px"><summary>Personalizar forma de hablar</summary><div class="fgrid" style="margin-top:12px">${personaControls('estilo_', p.estilo, personaStyles)}</div></details>
         <details style="margin-top:12px"><summary>Configurar situaciones</summary><div class="fgrid" style="margin-top:12px">${personaControls('situacion_', p.situaciones, personaSituations)}</div></details>
+        <details style="margin-top:12px"><summary>Ver ejemplos de respuesta</summary>
+          <p class="small muted">Ejemplos ilustrativos de tus selecciones. No usan IA, no se envían a clientes ni crean pedidos.</p>
+          <div id="personaExampleList" aria-live="polite"></div>
+        </details>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button type="button" class="btn small" id="personaWithLaia">Configurar con Laia</button>
+          <button type="button" class="btn small" id="personaReset">Restablecer estilo</button>
+        </div>
         ${p.tono ? `<details style="margin-top:12px"><summary>Nota anterior (solo referencia)</summary><p class="muted">${esc(p.tono)}</p></details>` : ''}
         <p class="small muted">Siempre debe reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona. Estas reglas no se pueden cambiar aquí.</p>
       </div>
@@ -96,6 +144,21 @@ async function renderAjustes() {
     <div class="card" style="margin-top:16px"><h3>Sesión</h3>
       <div class="small muted" style="margin-bottom:10px">Motor v${esc(S.status ? S.status.version : '')} · iniciado ${fmtTime(S.status && S.status.iniciado)}</div>
       <button class="btn" id="logout">Cerrar sesión en este dispositivo</button></div>`;
+
+  const settingsForm = $('#ajForm');
+  refreshPersonaExamples(settingsForm);
+  settingsForm.addEventListener('change', e => {
+    if (/^(persona_|estilo_|situacion_)/.test(e.target.name || '')) refreshPersonaExamples(settingsForm);
+  });
+  $('#personaReset').onclick = () => {
+    settingsForm.elements.namedItem('persona_perfil').value = 'equilibrado';
+    for (const [prefix, choices] of [['estilo_', personaStyles], ['situacion_', personaSituations]]) {
+      for (const [key] of choices) settingsForm.elements.namedItem(prefix + key).value = '';
+    }
+    refreshPersonaExamples(settingsForm);
+    toast('Estilo restablecido en el formulario. Guarda para aplicar los cambios.');
+  };
+  $('#personaWithLaia').onclick = () => window.panelAssistant?.openPersonality();
 
   $('#themeOpts').onclick = (e) => { const b = e.target.closest('[data-theme]'); if (!b) return; Theme.set(b.dataset.theme); $$('#themeOpts .themeopt').forEach((x) => x.classList.toggle('sel', x === b)); };
   $('#logout').onclick = async () => {

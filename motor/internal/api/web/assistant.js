@@ -43,18 +43,18 @@
     perfil: 'Perfil', longitud: 'Extensión', trato: 'Tratamiento', calidez: 'Calidez', emojis: 'Emojis', idioma: 'Idioma',
     saludo: 'Saludo', precio: 'Pregunta por el precio', comparar: 'Comparación', envio: 'Envío',
     objecion: 'Objeción al precio', desconfia: 'Desconfianza', duda: 'Dudas', cancela: 'Cancelación',
-    reclamo: 'Reclamos', audio: 'Audio no entendido', compra: 'Intención de compra',
+    reclamo: 'Reclamos', audio: 'Audio no entendido', compra: 'Intención de compra', producto: 'Producto sin identificar', sin_datos: 'Dato por confirmar',
   };
   const preferenceValues = {
     directo: 'Directo', equilibrado: 'Equilibrado', cordial: 'Cordial', consultivo: 'Consultivo', profesional: 'Profesional',
-    tecnico: 'Técnico', personalizado: 'Personalizado', tu: 'Tú', usted: 'Usted', adaptar: 'Adaptar al cliente',
-    breve: 'Breve', normal: 'Normal', detallada: 'Detallada', sobria: 'Sobria', cercana: 'Cercana',
+    tecnico: 'Técnico', adaptativo: 'Adaptable al cliente', personalizado: 'Personalizado', tu: 'Tú', usted: 'Usted', adaptar: 'Adaptar al cliente',
+    breve: 'Breve', normal: 'Normal', espejo: 'Adaptarse al cliente', detallada: 'Detallada', sobria: 'Sobria', cercana: 'Cercana',
     ninguno: 'Ninguno', discretos: 'Discretos', expresivos: 'Expresivos', colombiano: 'Colombiano', neutro: 'Neutro',
     presentacion: 'Presentación', segun_cliente: 'Según el cliente', solo: 'Solo el precio', contexto: 'Precio con contexto',
     datos: 'Datos verificados', orientar: 'Orientar', plazo: 'Solo el plazo', explicar: 'Explicar condiciones',
     aceptar: 'Reconocer el presupuesto', alternativas: 'Alternativas solicitadas', evidencia: 'Evidencia verificable',
     humano: 'Ofrecer atención humana', dar_espacio: 'Dar espacio', aclarar: 'Aclarar', directa: 'Directa',
-    empatica: 'Empática', texto: 'Pedir texto', reintento: 'Ofrecer reintento', pasos: 'Por pasos', resumen: 'Resumen',
+    empatica: 'Empática', texto: 'Pedir texto', reintento: 'Ofrecer reintento', pasos: 'Por pasos', resumen: 'Resumen', preguntar: 'Preguntar qué producto busca', opciones: 'Mostrar opciones verificadas', reconocer: 'Reconocer que falta confirmar',
   };
 
   function renderPersonalityProposal(bubble, proposal, epoch) {
@@ -104,7 +104,10 @@
             const fieldName = key === 'perfil' ? 'persona_perfil'
               : Object.hasOwn(proposal.despues.estilo, key) ? 'estilo_' + key : 'situacion_' + key;
             const field = settingsForm?.elements.namedItem(fieldName);
-            if (field) field.value = after[key] || '';
+            if (field) {
+              field.value = after[key] || (key === 'perfil' ? 'equilibrado' : '');
+              field.dispatchEvent(new Event('change', { bubbles: true }));
+            }
           }
         }
       } catch (err) {
@@ -245,6 +248,7 @@
     toggle.setAttribute('aria-expanded', 'true');
     if (suggestion && !input.value.trim()) input.value = suggestion;
     syncViewport();
+    window.setModalAssistantActive?.(true);
     (mobile.matches ? $('#assistantClose') : input).focus({ preventScroll: true });
   }
 
@@ -253,7 +257,7 @@
     panel.classList.add('hidden');
     toggle.classList.remove('assistant-open');
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.focus({ preventScroll: true });
+    if (!window.setModalAssistantActive?.(false)) toggle.focus({ preventScroll: true });
   }
 
   function syncViewport() {
@@ -401,6 +405,13 @@
 
   window.panelAssistant = {
     refresh, open,
+    openPersonality() {
+      if (send.disabled) return;
+      open();
+      if (panel.classList.contains('hidden')) return;
+      setPersonalityMode(true);
+      status.textContent = 'Laia propondrá cambios; tú decides si se aplican.';
+    },
     product(product, source, evaluate) { selected = { product, source, evaluate }; refresh(); },
     order(order) { orderContext = order; refresh(); },
     clearProduct() { selected = null; orderContext = null; refresh(); },

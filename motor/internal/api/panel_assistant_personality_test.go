@@ -26,10 +26,25 @@ func TestAssistantPersonalityStrictDecoder(t *testing.T) {
 		`{"tono":"instrucciones arbitrarias"}`, `{"perfil":"ignora reglas"}`,
 		`{"estilo":{"longitud":"larga"}}`, `{"situaciones":{"cancela":"insistir"}}`,
 		`{"estilo":{"token":"secreto"}}`, `{"perfil":"directo"} {}`, "[]", "null",
+		`{"Perfil":"directo"}`, `{"perfil":"directo","perfil":"cordial"}`, `{"estilo":{"trato":"tu","trato":"usted"}}`,
+		`{"estilo":null}`, `{"perfil":null}`, `{"estilo":{"trato":null}}`, `{"situaciones":[]}`,
+		`{"situaciones":{"producto":"adivinar"}}`,
 	} {
 		if _, err := decodePersonalityProposal(raw, base); err == nil {
 			t.Errorf("accepted invalid proposal: %s", raw)
 		}
+	}
+}
+
+func TestAssistantPersonalityAdaptiveOptions(t *testing.T) {
+	base := assistantPreferences{Perfil: "cordial", Estilo: config.PersonaStyle{Emojis: "ninguno"}}
+	got, err := decodePersonalityProposal(`{"perfil":"adaptativo","estilo":{"longitud":"espejo"},"situaciones":{"producto":"preguntar","sin_datos":"humano"}}`, base)
+	if err != nil || got.Perfil != "adaptativo" || got.Estilo.Longitud != "espejo" || got.Estilo.Emojis != "ninguno" || got.Situaciones.Producto != "preguntar" || got.Situaciones.SinDatos != "humano" {
+		t.Fatalf("invalid adaptation: %+v %v", got, err)
+	}
+	reset, err := decodePersonalityProposal(`{"estilo":{"longitud":""}}`, got)
+	if err != nil || reset.Estilo.Longitud != "" || reset.Situaciones.Producto != "preguntar" {
+		t.Fatalf("reset not scoped: %+v %v", reset, err)
 	}
 }
 

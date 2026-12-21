@@ -41,12 +41,14 @@ const contentType = { '.html': 'text/html', '.js': 'application/javascript', '.c
       await page.addScriptTag({content:boot.slice(boot.indexOf('window.MotorSounds ='))});
       const visible = await page.locator('#nav > a:visible, #mobileNavToggle:visible').evaluateAll(nodes => nodes.map(n => n.dataset.view || 'more'));
       if (width <= 900) {
-        assert.deepEqual(visible, ['inicio','chats','pedidos','cazador','more']);
+        assert.deepEqual(visible, ['inicio','chats','pedidos','more']);
         assert.equal(await page.locator('#badgePedidos').textContent(), '5');
+        assert.equal(await page.locator('#badgeMore').textContent(), '4');
+        assert.match(await page.locator('#mobileNavToggle').getAttribute('aria-label'), /4 pasos/);
         await page.locator('#mobileNavToggle').click();
         assert.equal(await page.locator('#mobileNavToggle').getAttribute('aria-expanded'), 'true');
         assert.equal(await page.locator('#modalBox').getAttribute('role'), 'dialog');
-        assert.equal(await page.locator('#modalBox [data-sheet-link]').count(), 6);
+        assert.equal(await page.locator('#modalBox [data-sheet-link]').count(), 7);
         assert.equal(await page.locator('#modalBox :focus').getAttribute('data-close'), '');
         await page.keyboard.press('Shift+Tab');
         assert.equal(await page.locator('#modalBox :focus').getAttribute('data-theme-set'), 'auto');
@@ -61,6 +63,11 @@ const contentType = { '.html': 'text/html', '.js': 'application/javascript', '.c
         assert(sound.x >= -1 && sound.y >= -1 && sound.width <= width+1 && sound.height <= height+1);
         await page.keyboard.press('Escape');
         assert(await page.locator('#mobileNavToggle').evaluate(el=>el===document.activeElement));
+        await page.locator('#mobileNavToggle').click();
+        await page.locator('#modalBox a[href="#cazador"]').click();
+        await page.waitForURL('**/#cazador');
+        await page.locator('#mobileNavToggle.active').waitFor({state:'visible'});
+        assert.match(await page.locator('#mobileNavToggle').getAttribute('aria-label'), /Búsqueda de productos/);
         await page.locator('#mobileNavToggle').click();
         await page.locator('#modalBox a[href="#aprobaciones"]').click();
         await page.waitForURL('**/#aprobaciones');
@@ -85,6 +92,23 @@ const contentType = { '.html': 'text/html', '.js': 'application/javascript', '.c
         await page.keyboard.press('Escape');
         assert(await page.locator('#navSounds').evaluate(el=>el===document.activeElement));
       }
+      await page.evaluate(() => {
+        openModal('<h3>Ficha</h3><input id="demoDraft" value="texto sin guardar"><button id="demoAsk">Consultar</button>');
+        const ask = document.querySelector('#demoAsk');
+        ask.onclick = () => window.panelAssistant.open();
+        ask.focus();
+      });
+      await page.locator('#demoAsk').click();
+      assert(await page.locator('#panelAssistant').isVisible());
+      assert(await page.locator('body').evaluate(el => el.classList.contains('assistant-over-modal')));
+      assert(await page.locator('#modalBox').evaluate(el => el.inert));
+      await page.locator('#assistantClose').click();
+      assert(!await page.locator('#modalBox').evaluate(el => el.inert));
+      assert.equal(await page.locator('#demoDraft').inputValue(), 'texto sin guardar');
+      assert(await page.locator('#demoAsk').evaluate(el=>el===document.activeElement));
+      await page.keyboard.press('Escape');
+      assert(await page.locator('#modal').evaluate(el => el.classList.contains('hidden')));
+      assert(!await page.locator('#app').evaluate(el => el.inert));
       assert.deepEqual(errors, []);
       console.log(width+'x'+height, 'navigation passed');
       await page.close();

@@ -47,3 +47,26 @@ func TestPersonaRejectsArbitraryInstructions(t *testing.T) {
 		}
 	}
 }
+
+func TestAdaptivePersonaAndMissingInformation(t *testing.T) {
+	p := Persona{Perfil: "adaptativo", Estilo: PersonaStyle{Longitud: "espejo"}, Situaciones: PersonaSituations{Producto: "preguntar", SinDatos: "humano"}}
+	if err := p.ValidatePreferences(); err != nil {
+		t.Fatal(err)
+	}
+	prompt := p.PromptPreferences()
+	for _, expected := range []string{"Adapta la extensión", "Ajusta la extensión", "nunca adivines", "atención humana", "no inventes detalles"} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("Missing %q", expected)
+		}
+	}
+	schema := PreferenceSchemaPrompt()
+	for _, expected := range []string{"perfil: adaptativo", "longitud: breve, detallada, espejo, normal", "producto: opciones, preguntar", "sin_datos: humano, reconocer"} {
+		if !strings.Contains(schema, expected) {
+			t.Fatalf("schema missing %q: %s", expected, schema)
+		}
+	}
+	p.Situaciones.Producto = "adivinar"
+	if p.ValidatePreferences() == nil {
+		t.Fatal("unknown product behavior accepted")
+	}
+}

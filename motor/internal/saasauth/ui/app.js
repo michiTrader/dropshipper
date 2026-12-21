@@ -46,19 +46,25 @@ function clearMotorOverview(){
   $('motor-overview-counts').replaceChildren();
   visible('motor-panel-link',false);$('motor-panel-link').removeAttribute('href');
   if($('motor-real-open'))visible('motor-real-open',false);
+  if($('motor-overview-refresh'))visible('motor-overview-refresh',false);
 }
 async function loadMotorOverview(w){
   const generation=motorOverviewGeneration, session=state.sessionGeneration;
   const current=()=>generation===motorOverviewGeneration&&session===state.sessionGeneration&&state.active?.id===w.id;
+  const showStatus=(message,retry=true)=>{
+    if(!current())return;
+    $('motor-overview-status').textContent=message;
+    if($('motor-overview-refresh'))visible('motor-overview-refresh',retry);
+    visible('motor-overview',true);
+  };
   try{
     const r=await fetch('/api/workspaces/'+encodeURIComponent(w.id)+'/motor/overview',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
     if(!current())return;
     if(r.status===401){signedOut();return}
     if(r.status===503){
-      $('motor-overview-status').textContent='Motor de pruebas no disponible.';
-      visible('motor-overview',true);return;
+      showStatus('Motor de pruebas no disponible.');return;
     }
-    if(!r.ok)return;
+    if(!r.ok){showStatus('No se pudo consultar el estado del Motor.');return}
     const data=await r.json();
     if(!current())return;
     if(data.estado==='motor_real'&&$('motor-real-open')){
@@ -66,9 +72,9 @@ async function loadMotorOverview(w){
       visible('motor-real-open',true);visible('motor-overview',true);return;
     }
     if(data.estado==='motor_aislado_reservado'||data.estado==='motor_aislado_no_disponible'){
-      $('motor-overview-status').textContent=data.estado==='motor_aislado_reservado'?'Motor reservado · Pendiente de instalación':'Motor aislado no disponible';
-      visible('motor-overview',true);return;
+      showStatus(data.estado==='motor_aislado_reservado'?'Motor reservado · Pendiente de instalación':'Motor aislado no disponible');return;
     }
+    if(data.estado==='sin_asignar'){showStatus('Este negocio aún no tiene Motor asignado. Su catálogo SaaS es independiente.');return}
     const isolated=data.estado==='motor_aislado';
     if(data.estado!=='prueba'&&!isolated)return;
     const fields=isolated?[['chats_hoy','Chats hoy'],['por_aprobar','Por aprobar'],['borradores','Borradores'],['pedidos_mes','Pedidos del mes']]:[['productos','Productos'],['contactos','Contactos'],['mensajes','Mensajes'],['pedidos','Pedidos']];
@@ -77,11 +83,14 @@ async function loadMotorOverview(w){
     for(const [key,label] of fields){
       const cell=node('div');cell.append(node('dt',label),node('dd',String(data.resumen[key])));list.append(cell)
     }
-    $('motor-overview-status').textContent=isolated?'Motor aislado · Resumen de solo lectura':'Motor de pruebas · Solo lectura';
+    showStatus(isolated?'Motor aislado · Resumen de solo lectura':'Motor de pruebas · Solo lectura');
     if(!isolated&&data.panel_disponible===true){$('motor-panel-link').href='/saas/motor/'+encodeURIComponent(w.id)+'/';visible('motor-panel-link',true)}
     visible('motor-overview',true);
-  }catch(e){/* No configured worker or connectivity: do not expose stale data. */}
+  }catch(e){showStatus('No se pudo consultar el estado del Motor.')}
 }
+$('motor-overview-refresh')?.addEventListener('click',()=>{
+  const w=state.active;if(!w)return;clearMotorOverview();loadMotorOverview(w);
+});
 async function loadCatalog(){
   const w=state.active;if(!w)return;
   const generation=++state.generation,offset=state.offset;

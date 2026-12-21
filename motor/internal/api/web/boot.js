@@ -62,7 +62,7 @@ window.MotorSounds = (() => {
   const tones = { approval: [[523, 0, .11], [659, .12, .11], [784, .24, .22]], chat: [[392, 0, .13], [587, .15, .18]], message: [[659, 0, .13]] };
   const defaults = { enabled: false, approval: true, chat: true, message: true, volume: 45 };
   const started = Date.now();
-  const fresh = d => Number.isFinite(Date.parse(d)) && Date.parse(d) >= started - 2000;
+  const fresh = d => Number.isFinite(Date.parse(d)) && Date.parse(d) >= started - 2000 && Date.parse(d) <= Date.now() + 60000;
   let context, lastSound = 0, lastKind, approvalTimer, approvalRunning = false;
   const memory = new Map(); // También funciona cuando el almacenamiento está deshabilitado.
   const inFlight = new Set();
@@ -148,7 +148,7 @@ window.MotorSounds = (() => {
   function messageKind(rows, id) {
     if (!Array.isArray(rows)) return null;
     const msg = rows.find(m => m.id === id);
-    if (!msg || msg.direction !== 'in' || msg.sender !== 'cliente' || msg.status === 'tardio' || msg.status === 'historial') return null;
+    if (!msg || !fresh(msg.created_at) || msg.direction !== 'in' || msg.sender !== 'cliente' || msg.status === 'tardio' || msg.status === 'historial') return null;
     // The latest 100 bubbles ending at this event are sufficient to tell whether
     // ANY earlier bubble existed, without downloading the whole conversation.
     return rows.some(m => m.id < id) ? 'message' : 'chat';
@@ -191,6 +191,7 @@ window.MotorSounds = (() => {
   document.addEventListener('pointerdown', onGesture, true);
   document.addEventListener('keydown', onGesture, true);
   function openSettings() {
+    const settingsScope = scope();
     const p = prefs();
     const checked = v => v ? ' checked' : '';
     openModal(`<h3>Sonidos de notificaciones</h3>
@@ -213,8 +214,9 @@ window.MotorSounds = (() => {
     });
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
+      if (scope() !== settingsScope || !foreground()) { closeModal(); return; }
       const next = { enabled: el('enabled').checked, approval: el('approval').checked, chat: el('chat').checked, message: el('message').checked, volume: volume() };
-      write(scope(), next);
+      write(settingsScope, next);
       const ok = !next.enabled || await unlock();
       if (!form.isConnected) return;
       if (!ok) { hint.textContent = 'Guardado; el navegador bloquea el audio. Prueba el sonido tras tocar el panel.'; return; }

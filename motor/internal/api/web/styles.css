@@ -486,6 +486,7 @@ details[open] > summary { color: var(--text); }
   .shipment-corner { flex: 1; max-width: none; height: var(--h); padding: 0 14px 0 12px; }
   .live { padding: 0; width: var(--h); justify-content: center; } .live span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .strip { margin: 0 calc(14px + var(--safe-r)) 8px calc(14px + var(--safe-l)); }
+  #stripManual { font-size: 12.5px; padding: 7px 12px; }
   main { padding: 6px calc(14px + var(--safe-r)) calc(var(--nav-h) + var(--nav-gap) * 2 + var(--safe-b) + 28px) calc(14px + var(--safe-l)); }
   .view-head h2 { font-size: 26px; }
   .view-head { margin-bottom: 18px; }
@@ -493,17 +494,18 @@ details[open] > summary { color: var(--text); }
   /* barra inferior: destinos principales, icono + texto, activo hundido */
   .sidebar { position: fixed; z-index: 30; left: calc(var(--nav-gap) + var(--safe-l)); right: calc(var(--nav-gap) * 2 + var(--nav-h) + var(--safe-r)); bottom: calc(var(--nav-gap) + var(--safe-b)); margin: 0; padding: 6px; height: var(--nav-h); border-radius: 33px; overflow: visible; flex-direction: row; box-shadow: 5px 5px 13px var(--sh-d), -5px -5px 13px var(--sh-l); }
   .brand, .sidebar-foot, .nav-group { display: none; }
-  #nav { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; width: 100%; }
+  #nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; width: 100%; }
   #nav a, #mobileNavToggle { display: none; flex-direction: column; justify-content: center; gap: 3px; min-height: 0; height: 54px; padding: 0 2px; margin: 0; border-radius: 27px; font-size: 11.5px; font-weight: 600; text-align: center; }
-  #nav a[data-view='inicio'], #nav a[data-view='chats'], #nav a[data-view='pedidos'], #nav a[data-view='cazador'], #mobileNavToggle { display: flex; }
-  #nav a[data-view='inicio'] { order: 1; } #nav a[data-view='chats'] { order: 2; } #nav a[data-view='pedidos'] { order: 3; } #nav a[data-view='cazador'] { order: 4; } #mobileNavToggle { order: 5; }
+  #nav a[data-view='inicio'], #nav a[data-view='chats'], #nav a[data-view='pedidos'], #mobileNavToggle { display: flex; }
+  #nav a[data-view='inicio'] { order: 1; } #nav a[data-view='chats'] { order: 2; } #nav a[data-view='pedidos'] { order: 3; } #mobileNavToggle { order: 4; }
   #badgePedidos:not(:empty) { display: block; }
   #nav a.mobile-section-active { color: var(--accent); font-weight: 700; background: var(--inset); box-shadow: var(--sink-sm); }
   #mobileNavToggle { background: transparent; border: 0; }
   nav a .ic, #mobileNavToggle .ic { width: 22px; height: 22px; vertical-align: 0; }
   .nav-full-label { display: none; } .nav-short-label { display: inline; }
   nav a > span:not(.badge) { max-width: 100%; }
-  nav a .badge { position: absolute; top: 2px; right: 50%; margin: 0 -26px 0 0; transform: none; min-width: 18px; font-size: 10.5px; line-height: 18px; padding: 0 5px; }
+  nav a .badge, #mobileNavToggle .badge { position: absolute; top: 2px; right: 50%; margin: 0 -26px 0 0; transform: none; min-width: 18px; font-size: 10.5px; line-height: 18px; padding: 0 5px; }
+  #mobileNavToggle .nav-setup-badge { background: var(--warn); }
   .assistant-toggle { right: calc(var(--nav-gap) + var(--safe-r)); bottom: calc(var(--nav-gap) + var(--safe-b)); width: var(--nav-h); height: var(--nav-h); padding: 0; flex-direction: column; justify-content: center; gap: 2px; font-size: 11.5px; }
   .assistant-toggle .ic { width: 24px; height: 24px; }
   html.kb .sidebar, html.kb .assistant-toggle { display: none; }
@@ -559,7 +561,14 @@ details[open] > summary { color: var(--text); }
   .assistant-panel { inset: var(--vv-top) 0 auto 0; width: 100%; height: var(--vv-h); max-height: none; border-radius: 0; box-shadow: none; --assistant-left: max(14px, var(--safe-l)); --assistant-right: max(14px, var(--safe-r)); --assistant-top: max(10px, var(--safe-t)); --assistant-bottom: max(12px, var(--safe-b)); }
 }
 @keyframes sheetIn { from { transform: translateY(40px); opacity: .4; } to { transform: none; opacity: 1; } }
-@media (max-width: 900px) and (max-width: 420px) { .card-head { gap: 10px; } .card-head .ico { width: 40px; height: 40px; } }
+@media (max-width: 900px) and (max-width: 420px) {
+  .card-head { gap: 10px; } .card-head .ico { width: 40px; height: 40px; }
+  .appbar:has(#returnSaas:not(.hidden)) { gap: 8px; }
+  .appbar:has(#returnSaas:not(.hidden)) .shipment-corner { flex: 0 0 var(--h); width: var(--h); justify-content: center; padding: 0; }
+  .appbar:has(#returnSaas:not(.hidden)) .shipment-corner-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .appbar:has(#returnSaas:not(.hidden)) .appbar-spacer { display: block; }
+  #returnSaas { flex: none; min-height: var(--tap); white-space: nowrap; }
+}
 
 /* teléfono girado: la navegación pasa a un riel lateral para no perder altura */
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 540px) {
@@ -793,6 +802,7 @@ html.offline .btn.primary:not([data-online-ok]), html.offline .btn.ok:not([data-
 .order-approval-link .badge { margin-left: 2px; }
 .desktop-sounds { margin-top: 8px; }
 body.modal-open .assistant-panel { z-index: 59; }
+body.modal-open.assistant-over-modal .assistant-panel { z-index: 64; }
 @media (max-width: 900px) {
   .nav-sheet { gap: 4px; }
   .nav-sheet a, .nav-sheet-action { min-height: 44px; padding: 0 12px; }

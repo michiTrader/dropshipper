@@ -30,7 +30,7 @@ const env = {
 vm.runInNewContext(code, env);
 const sounds = env.window.MotorSounds;
 const tick = async (ms = 10) => new Promise(resolve => setTimeout(resolve, ms));
-const message = (id, extra = {}) => ({ id, direction: 'in', sender: 'cliente', ...extra });
+const message = (id, extra = {}) => ({ id, direction: 'in', sender: 'cliente', created_at: new Date().toISOString(), ...extra });
 const event = (id, phone = 'test-customer') => ({ type: 'mensaje', id, phone });
 (async () => {
   // New chat: visual default, no audible playback; repeated SSE ID ignored.
@@ -41,6 +41,8 @@ const event = (id, phone = 'test-customer') => ({ type: 'mensaje', id, phone });
   // Outbound, recovered history, simulator never notify.
   messageRows = [message(2, { direction: 'out', sender: 'ia' })]; sounds.handle(event(2)); await tick();
   messageRows = [message(3, { status: 'tardio' })]; sounds.handle(event(3)); await tick();
+  messageRows = [message(4, {created_at: new Date(Date.now() - 86400000).toISOString()})]; sounds.handle(event(4)); await tick();
+  messageRows = [message(6, {created_at: new Date(Date.now() + 86400000).toISOString()})]; sounds.handle(event(6)); await tick();
   const before = requests.length; sounds.handle(event(4, 'sim-123')); await tick();
   assert.equal(requests.length, before); assert.equal(toasts.length, 1);
   // Audio is enabled only for this business/device, on a trusted gesture.

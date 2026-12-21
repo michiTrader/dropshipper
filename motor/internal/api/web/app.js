@@ -243,13 +243,21 @@ function route() {
 
 const mobileNavToggle = $('#mobileNavToggle');
 // En móvil la barra inferior muestra los destinos principales; "Más" abre un panel con el resto.
-const NAV_MAIN = ['inicio', 'chats', 'pedidos', 'cazador'];
+const NAV_MAIN = ['inicio', 'chats', 'pedidos'];
 const mobileNavView = (view) => view === 'aprobaciones' ? 'pedidos' : view;
+function updateMobileNavLabel() {
+  const current = $$('#nav a').find(a => a.dataset.view === S.view);
+  const currentLabel = current?.querySelector('.nav-full-label, span:not(.badge)')?.textContent || '';
+  const pending = Number($('#badgeMore').textContent) || 0;
+  const hiddenView = !NAV_MAIN.includes(mobileNavView(S.view));
+  mobileNavToggle.setAttribute('aria-label', ['Más destinos', hiddenView && currentLabel ? 'actual: ' + currentLabel : '', pending ? pending + ' pasos de configuración pendientes' : ''].filter(Boolean).join(', '));
+}
 function openNavSheet() {
   const links = $$('#nav a').filter((a) => !NAV_MAIN.includes(a.dataset.view));
-  const item = (a) => `<a href="${a.getAttribute('href')}" data-sheet-link${a.dataset.view === S.view ? ' aria-current="page"' : ''}>${ic({ aprobaciones: 'check-circle', simulador: 'flask', productos: 'tag', envios: 'truck', conexiones: 'plug', ajustes: 'sliders' }[a.dataset.view] || 'info')}<span>${esc(a.querySelector('.nav-full-label')?.textContent || a.querySelector('span')?.textContent || '')}</span>${a.dataset.view === 'conexiones' && $('#badgeConn').textContent ? `<span class="badge" style="background:var(--warn)">${esc($('#badgeConn').textContent)}</span>` : a.dataset.view === 'aprobaciones' && $('#badgeAprob').textContent ? `<span class="badge">${esc($('#badgeAprob').textContent)}</span>` : ''}</a>`;
+  const item = (a) => `<a href="${a.getAttribute('href')}" data-sheet-link${a.dataset.view === S.view ? ' aria-current="page"' : ''}>${ic({ aprobaciones: 'check-circle', cazador: 'search', simulador: 'flask', productos: 'tag', envios: 'truck', conexiones: 'plug', ajustes: 'sliders' }[a.dataset.view] || 'info')}<span>${esc(a.querySelector('.nav-full-label')?.textContent || a.querySelector('span')?.textContent || '')}</span>${a.dataset.view === 'conexiones' && $('#badgeConn').textContent ? `<span class="badge" style="background:var(--warn)">${esc($('#badgeConn').textContent)}</span>` : a.dataset.view === 'aprobaciones' && $('#badgeAprob').textContent ? `<span class="badge">${esc($('#badgeAprob').textContent)}</span>` : ''}</a>`;
   const groups = [
-    ['Operaciones', ['aprobaciones', 'productos', 'envios']],
+    ['Productos', ['cazador', 'productos']],
+    ['Operaciones', ['aprobaciones', 'envios']],
     ['Configuración', ['conexiones', 'ajustes', 'simulador']],
   ];
   const mode = window.Theme.mode();
@@ -277,6 +285,7 @@ let focusNextView = false;
 
 function go() {
   const { view, arg } = route();
+  const changingView = S.view !== view || (S.arg || '') !== arg;
   S.view = view;
   window.panelAssistant?.refresh();
   S.arg = arg;
@@ -289,6 +298,8 @@ function go() {
     else a.removeAttribute('aria-current');
   });
   mobileNavToggle.classList.toggle('active', !NAV_MAIN.includes(mobileNavView(view)));
+  updateMobileNavLabel();
+  if (changingView) $('#main').scrollTop = 0;
   if (!$('#modal').classList.contains('hidden') && $('#modalBox .nav-sheet')) closeModal(false);
   Promise.resolve(VIEWS[view](arg)).catch((err) => toast(err.message, true)).finally(() => {
     if (!focusNextView || S.view !== view) return;
@@ -387,7 +398,10 @@ async function refreshBadges() {
     $('#nav [data-view="pedidos"]').setAttribute('aria-label', approvals ? `Pedidos, ${approvals} aprobaciones pendientes` : 'Pedidos');
     $('.order-approval-link').setAttribute('aria-label', approvals ? `Aprobaciones, ${approvals} pendientes` : 'Aprobaciones');
     $('#badgeChats').textContent = S.inbox.reduce((n, c) => n + (c.unread || 0), 0) || '';
-    $('#badgeConn').textContent = setupSteps(es2).filter((x) => !x.done && x.required).length || '';
+    const pendingSetup = setupSteps(es2).filter((x) => !x.done && x.required).length || '';
+    $('#badgeConn').textContent = pendingSetup;
+    $('#badgeMore').textContent = pendingSetup;
+    updateMobileNavLabel();
   } catch (_) { /* sin conexión */ }
 }
 
@@ -748,11 +762,49 @@ async function copyForDropi(o) {
 
 // ---------- modal ----------
 let modalOpener = null;
+let modalAssistantActive = false;
+let modalAssistantOpener = null;
+// Laia puede revisar una ficha de producto sin perder el editor ni ocultarse
+// debajo de la hoja. Al cerrarla, el teclado vuelve al control en la ficha.
+function setModalAssistantActive(active) {
+  if ($('#modal').classList.contains('hidden')) return false;
+  const box = $('#modalBox'), panel = $('#panelAssistant');
+  if (active) {
+    if (!modalAssistantActive) modalAssistantOpener = box.contains(document.activeElement) ? document.activeElement : $('.sheet-close', box);
+    modalAssistantActive = true;
+    panel.inert = false;
+    box.inert = true;
+    document.body.classList.add('assistant-over-modal');
+    return true;
+  }
+  if (!modalAssistantActive) return false;
+  modalAssistantActive = false;
+  box.inert = false;
+  panel.inert = true;
+  document.body.classList.remove('assistant-over-modal');
+  const target = modalAssistantOpener?.isConnected ? modalAssistantOpener : $('.sheet-close', box);
+  modalAssistantOpener = null;
+  target?.focus({ preventScroll: true });
+  return true;
+}
+function resetModalAssistant() {
+  modalAssistantActive = false;
+  modalAssistantOpener = null;
+  document.body.classList.remove('assistant-over-modal');
+  $('#modalBox').inert = false;
+}
+
 function openModal(html, wide, opener) {
   stopModalMedia();
   window.panelAssistant?.clearProduct();
   const box = $('#modalBox');
   if ($('#modal').classList.contains('hidden')) modalOpener = opener || document.activeElement;
+  else stopModalMedia();
+  window.UI?.closePopover?.(false);
+  resetModalAssistant();
+  $('#app').inert = true;
+  $('#assistantToggle').inert = true;
+  $('#panelAssistant').inert = true;
   box.className = 'card modal-box' + (wide ? ' wide' : '');
   box.innerHTML = `<span class="sheet-grab" aria-hidden="true"></span>
     <button type="button" class="btn btn-close sheet-close" data-close aria-label="Cerrar panel" title="Cerrar">${ic('x')}</button>
@@ -785,6 +837,11 @@ function stopModalMedia() {
 function closeModal(restore = true) {
   const wasOpen = !$('#modal').classList.contains('hidden');
   stopModalMedia();
+  window.UI?.closePopover?.(false);
+  resetModalAssistant();
+  $('#app').inert = false;
+  $('#assistantToggle').inert = false;
+  $('#panelAssistant').inert = false;
   $('#modal').classList.add('hidden');
   document.body.classList.remove('modal-open');
   window.panelAssistant?.clearProduct();
@@ -793,16 +850,22 @@ function closeModal(restore = true) {
   modalOpener = null;
   if (wasOpen && restore && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
 }
-$('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
-// Tab no sale del panel mientras está abierto.
+$('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal' && !modalAssistantActive) closeModal(); });
+// Tab no sale de la hoja activa; los menús desplegables tienen su propio foco.
 document.addEventListener('keydown', (e) => {
-  if ($('#modal').classList.contains('hidden')) return;
-  if (e.key === 'Escape' && !document.querySelector('.pop')) { e.preventDefault(); closeModal(); return; }
+  if ($('#modal').classList.contains('hidden') || e.defaultPrevented || document.querySelector('.pop')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (modalAssistantActive) $('#assistantClose').click();
+    else closeModal();
+    return;
+  }
   if (e.key !== 'Tab') return;
-  const f = $$('#modalBox a[href], #modalBox button:not([disabled]), #modalBox input:not([disabled]):not([type=hidden]), #modalBox select:not([disabled]), #modalBox textarea:not([disabled]), #modalBox [tabindex]:not([tabindex="-1"])').filter((el) => el.offsetParent !== null);
+  const active = $(modalAssistantActive ? '#panelAssistant' : '#modalBox');
+  const f = $$('a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', active).filter((el) => el.offsetParent !== null && el.tabIndex >= 0);
   if (!f.length) return;
   const first = f[0], last = f[f.length - 1];
-  if (!$('#modalBox').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  if (!active.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
@@ -1024,6 +1087,6 @@ async function boot() {
 
 Object.assign(window, {
   S, $, $$, esc, cop, usd, pct, ic, hydrateIcons, fmtTime, waFormat, toast, api, post, put, del, mediaURL, statusTag, payTag, riskTag,
-  contactName, contactLabel, openChat, openModal, closeModal, loadContacts, profitOf, orderKV, moneyBox, STATUS, STAGE,
+  contactName, contactLabel, openChat, openModal, closeModal, setModalAssistantActive, loadContacts, profitOf, orderKV, moneyBox, STATUS, STAGE,
   scheduleRefresh, boot, notice, fld, formData, busy, setupSteps, refreshBadges, go,
 });

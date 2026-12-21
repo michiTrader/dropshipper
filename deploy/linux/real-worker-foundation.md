@@ -5,7 +5,9 @@ cutover. It creates a genuine Motor-schema SQLite database per designated
 worker and serves aggregate dashboard counters only. No pilot database,
 credentials or local WhatsApp session is imported by this code. It does not
 replace the Vantora pilot, SaaS login, synthetic worker or existing Motor.
-It is not connected to the browser or tenant registry yet.
+A guarded registry reservation and optional broker-reader configuration are
+now implemented. See [real-worker-provisioning.md](real-worker-provisioning.md)
+for the current preparation workflow. This does not enable any worker by default.
 
 ## Boundaries
 
@@ -49,10 +51,9 @@ An operator must create the dedicated credential file in
 worker/broker), and install the paired socket/service units. The identity may
 contain only ASCII letters, digits, underscore or hyphen (1–64 chars) and
 must be a stable, server-allocated opaque ID, not a business display name
-or arbitrary string supplied by a browser. The registry must enforce a
-unique workspace-worker binding, provision it under an authorized operator,
-and store the matching broker key privately before this is used. No
-production enable/start command is supplied.
+or arbitrary string supplied by a browser. The registry now enforces a unique workspace-worker binding, and the
+operator-only preparer verifies the reservation before creating a private
+key. No production enable/start command is supplied.
 
 Next work: actual per-business configuration, separate external connectors
 and credentials, allowlisted egress, manual-message protections, queueing,

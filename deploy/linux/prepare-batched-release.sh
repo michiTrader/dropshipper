@@ -14,7 +14,9 @@ out=$(mktemp -d "$root/.batched-release.XXXXXX")
 DS_REQUIRE_UNIX_SOCKET=1 go test ./... -count=1
 CGO_ENABLED=0 go build -trimpath -o "$out/motor" ./cmd/motor
 CGO_ENABLED=0 go build -trimpath -o "$out/saas-auth" ./cmd/saas-auth
+CGO_ENABLED=0 go build -trimpath -o "$out/isolated-real-worker" ./cmd/isolated-real-worker
 echo "Binarios preparados: $out"
+echo "Worker aislado compilado; no se instala ni se activa automáticamente."
 if [[ "$mode" == --install ]]; then
   sudo bash "$root/deploy/linux/install-batched-release.sh" "$out/motor" "$out/saas-auth" "$2"
 fi
