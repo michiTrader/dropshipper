@@ -79,7 +79,7 @@ func TestEmailRequiredNotCedula(t *testing.T) {
 	}
 }
 
-func TestPromptHumanPersonaAndNoCedula(t *testing.T) {
+func TestPromptTransparentPersonaAndNoCedula(t *testing.T) {
 	r := newRig(t, manualNegocio())
 	r.llm.push(text("Hola"))
 	r.say(t, "sim-persona", "quiero información de las gomitas")
@@ -87,7 +87,7 @@ func TestPromptHumanPersonaAndNoCedula(t *testing.T) {
 		t.Fatal("el modelo no recibió una solicitud")
 	}
 	sys := r.llm.seen[0].Messages[0].Content
-	for _, want := range []string{"persona real", "NO pidas la cédula", "déjame verificar"} {
+	for _, want := range []string{"asistente virtual de ventas", "NO pidas la cédula", "déjame verificar"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("el prompt no incluye %q", want)
 		}

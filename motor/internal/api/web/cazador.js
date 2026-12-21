@@ -2,13 +2,13 @@
 'use strict';
 
 const DK_SEARCH_KEY = 'ds_cazador_busqueda';
-const DK_SEARCH_VERSION = 4;
+const DK_SEARCH_VERSION = 5;
 const CZ = { list: [], cfg: null, timer: null, search: loadDkSearch(), running: null, saving: new Set(), library: false };
 const LEVEL = { bueno: ['ok', 'Vale la pena probarlo'], dudoso: ['warn', 'Dudoso: revísalo'], no: ['bad', 'No lo recomiendo'], faltan_datos: ['', 'Faltan datos'] };
 const CHECK_ICON = { ok: 'check-circle', warn: 'alert', bad: 'alert', unknown: 'info' };
 
 function loadDkSearch() {
-  const empty = { query: '', result: null, error: '' };
+  const empty = { query: '', nicho: '', temporada: '', result: null, error: '' };
   try {
     const saved = JSON.parse(sessionStorage.getItem(DK_SEARCH_KEY));
     if (saved && saved.version !== DK_SEARCH_VERSION) return { ...empty, query: saved.query || '' };
@@ -25,7 +25,7 @@ function persistDkSearch() {
 
 async function renderCazador() {
   const [list, cfg, dropkiller] = await Promise.all([api('/api/candidatos'), api('/api/ajustes'), api('/api/dropkiller/estado')]);
-  CZ.list = list; CZ.cfg = cfg;
+  CZ.list = list; CZ.cfg = cfg; CZ.discovery = dropkiller;
   $('#cazador').innerHTML = `
     <div class="view-head"><div><h2>Búsqueda de productos</h2><div class="sub">Explora el catálogo de Dropkiller por nicho, temporada o nombre.</div></div>
     </div>
@@ -88,6 +88,18 @@ function drawSavedCandidates() {
   });
 }
 
+function dkFilterOptions(options, selected, emptyLabel) {
+  const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  return '<option value="">' + esc(emptyLabel) + '</option>' + (options || []).map((option) =>
+    `<option value="${esc(option.id)}" ${option.id === selected ? 'selected' : ''}>${esc(option.nombre)}${option.meses?.length ? ' · ' + esc(option.meses.map(m => months[m - 1]).filter(Boolean).join(', ')) : ''}${option.en_ventana ? ' · actual' : ''}</option>`).join('');
+}
+
+function matchesDkSearch(result) {
+  return result?.query === CZ.search.query.trim() &&
+    (result.nicho || '') === (CZ.search.nicho || '') &&
+    (result.temporada || '') === (CZ.search.temporada || '');
+}
+
 function drawDropkiller(connected) {
   const panel = $('#czDropkiller');
   panel.innerHTML = `<div class="card">
@@ -95,7 +107,15 @@ function drawDropkiller(connected) {
       <label class="field"><span>Qué quieres buscar</span><input id="dkQuery" type="search" maxlength="120" value="${esc(CZ.search.query)}" placeholder="Ej. Navidad, Halloween o lámpara portátil"></label>
       <button class="btn primary" type="submit" id="dkFind">Buscar</button>
       <button class="btn" type="button" id="dkRank">Ver ranking</button>
-      </form><div id="dkResults" aria-live="polite"></div>
+      </form><details class="product-search-connection" ${CZ.search.nicho || CZ.search.temporada ? 'open' : ''}>
+        <summary>Filtros por nicho y temporada</summary>
+        <div class="row gap wrap">
+          <label class="field"><span>Nicho</span><select id="dkNiche">${dkFilterOptions(CZ.discovery?.nichos, CZ.search.nicho, 'Todos los nichos')}</select></label>
+          <label class="field"><span>Temporada</span><select id="dkSeason">${dkFilterOptions(CZ.discovery?.temporadas, CZ.search.temporada, 'Todas las temporadas')}</select></label>
+        </div>
+        <p class="small muted">Calendario orientativo de Colombia. Los filtros reconocen coincidencias en títulos y etiquetas; no predicen ventas.</p>
+      </details>
+      <div id="dkResults" aria-live="polite"></div>
       <details class="product-search-connection"><summary>Conexión con Dropkiller</summary>` : '<b>Dropkiller</b><p class="small muted">Conecta tu cuenta Advanced para ver el catálogo de Dropi Colombia.</p>'}
     <div class="row gap wrap">
       <button class="btn ${connected ? '' : 'primary'}" id="dkConnect">${connected ? 'Volver a conectar' : 'Conectar con Dropkiller'}</button>
@@ -120,7 +140,7 @@ function drawDropkiller(connected) {
   run('#dkDisconnect', async () => {
     await post('/api/dropkiller/desconectar');
     CZ.running = null;
-    CZ.search = { query: '', result: null, error: '' };
+    CZ.search = { query: '', nicho: '', temporada: '', result: null, error: '' };
     persistDkSearch();
     drawDropkiller(false);
   });
@@ -131,35 +151,44 @@ function drawDropkiller(connected) {
     persistDkSearch();
     updateRankButton();
   };
+  for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
+    $(id, panel).onchange = (event) => {
+      CZ.search[key] = event.target.value;
+      persistDkSearch();
+      updateRankButton();
+    };
+  }
   form.onsubmit = (event) => {
     event.preventDefault();
     runDkSearch(false);
   };
   $('#dkRank', panel).onclick = () => runDkSearch(!CZ.search.result?.suggest ||
-    CZ.search.result.query !== CZ.search.query.trim());
+    !matchesDkSearch(CZ.search.result));
   drawDkResults();
 }
 
 function updateRankButton() {
   const result = CZ.search.result;
-  $('#dkRank').textContent = result?.suggest && result.query === CZ.search.query.trim()
+  $('#dkRank').textContent = result?.suggest && matchesDkSearch(result)
     ? 'Volver al catálogo' : 'Ver ranking';
 }
 
 async function runDkSearch(suggest, append = false) {
   if (CZ.running) return;
   const previous = CZ.search.result;
-  const request = { suggest, query: append ? previous.query : CZ.search.query.trim() };
+  const request = { suggest, query: append ? previous.query : CZ.search.query.trim(),
+    nicho: (append ? previous.nicho : CZ.search.nicho) || '',
+    temporada: (append ? previous.temporada : CZ.search.temporada) || '' };
   CZ.running = request;
   CZ.search.error = '';
   persistDkSearch();
   drawDkResults();
   try {
     const response = suggest
-      ? await post('/api/dropkiller/propuestas', { busqueda: request.query, catalogo: true })
+      ? await post('/api/dropkiller/propuestas', { busqueda: request.query, catalogo: true, nicho: request.nicho, temporada: request.temporada })
       : await post('/api/dropkiller/catalogo', {
         busqueda: append ? previous.termino : request.query,
-        cursor: append ? previous.cursor_siguiente : '',
+        cursor: append ? previous.cursor_siguiente : '', nicho: request.nicho, temporada: request.temporada,
       });
     if (CZ.running !== request) return;
     const oldProducts = append ? previous.productos : [];
@@ -167,6 +196,7 @@ async function runDkSearch(suggest, append = false) {
     const next = (response.productos || []).filter((p) => !seen.has(p.investigacion?.clave));
     CZ.search.result = { ...request, ...response, productos: [...oldProducts, ...next],
       total: response.total ?? (append ? previous.total : undefined),
+      revisados: (append ? previous.revisados || 0 : 0) + (response.revisados || 0),
       more: !suggest && !!response.cursor_siguiente };
   } catch (err) {
     if (CZ.running === request) CZ.search.error = err.message;
@@ -194,6 +224,9 @@ function drawDkResults() {
   const products = result.productos || [];
   const ranked = result.suggest ? products.filter((p) => p.puesto > 0).length : 0;
   const subject = result.query ? ` para «${result.query}»` : ' de Dropi Colombia';
+  const filterLabels = [CZ.discovery?.nichos?.find(o => o.id === result.nicho)?.nombre, CZ.discovery?.temporadas?.find(o => o.id === result.temporada)?.nombre].filter(Boolean);
+  const filtered = filterLabels.length > 0;
+  const filterSummary = filtered ? `<p class="small muted">${esc(filterLabels.join(' · '))}. ${!result.suggest ? `Coincidencias de ${result.revisados || 0} productos revisados.${result.more ? ' Puedes revisar otras páginas.' : ''} ` : 'Ranking de una muestra del catálogo. '}La pertinencia temática no mide la demanda.</p>` : '';
   const title = result.suggest ? `Ranking${subject} · ${ranked} clasificados de ${products.length} revisados`
     : result.total > 0 ? `${products.length} de ${result.total.toLocaleString('es-CO')} resultados${subject}`
     : `${products.length} ${products.length === 1 ? 'resultado' : 'resultados'}${result.query ? subject : ' de Dropkiller'}`;
@@ -204,7 +237,7 @@ function drawDkResults() {
     ${result.suggest ? '<button class="btn" type="button" id="dkExplain">Preguntar por el ranking</button>' : ''}`;
   const catalogNote = !result.suggest && result.query && products.length
     ? `<p class="small muted">${result.termino !== result.query ? 'Consulta ampliada a «' + esc(result.termino) + '». ' : ''}Ventas de 7 días según Dropkiller. Las cifras pueden ser estimadas.</p>` : '';
-  results.innerHTML = progress + error + summary + catalogNote + partial + analysis + message + (products.length
+  results.innerHTML = progress + error + summary + filterSummary + catalogNote + partial + analysis + message + (products.length
     ? `<div class="dk-grid">${products.map((product, index) => researchCard(product, index, result.suggest, result.min_ventas_7d)).join('')}</div>`
     : '<p class="small muted">No hubo coincidencias. Prueba con otro nicho o un término más específico.</p>') +
     (result.more ? '<button class="btn product-search-connection" id="dkMore">Cargar más productos</button>' : '');
@@ -271,6 +304,7 @@ function researchCard(product, index, suggest, minSales) {
       ${r.imagen ? `<img class="dk-photo" src="${esc(r.imagen)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="dk-photo dk-photo-empty">Foto no disponible</span>'}
     </button>
     <div class="dk-product-body"><span class="tag ${product.por_confirmar ? 'warn' : 'info'}">${tagged}</span><h3>${esc(product.nombre)}</h3>
+    ${product.coincidencias_filtro?.length ? `<p class="small muted">Coincidencias: ${product.coincidencias_filtro.map(e => esc(e.nombre) + ' («' + esc(e.termino) + '»)').join(' · ')}</p>` : ''}
     ${product.etiquetas?.length ? `<div class="row gap wrap">${product.etiquetas.slice(0, 4).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('')}</div>` : ''}
     ${product.por_confirmar ? '<p class="small muted">Puedes guardar el hallazgo y revisar el proveedor después.</p>' : `
       ${r.proveedor || r.ficha_dropi ? `<p class="small muted">${esc([r.proveedor, r.ficha_dropi ? 'Ficha verificada en Dropi' : ''].filter(Boolean).join(' · '))}</p>` : ''}
@@ -630,7 +664,14 @@ async function openCandidateMedia(candidate, button) {
           } catch (err) { toast(err.message, true); }
         });
       };
-      form.onsubmit = (event) => {
+      for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
+    $(id, panel).onchange = (event) => {
+      CZ.search[key] = event.target.value;
+      persistDkSearch();
+      updateRankButton();
+    };
+  }
+  form.onsubmit = (event) => {
         event.preventDefault();
         busy(form.querySelector('button'), async () => {
           try {
@@ -696,7 +737,14 @@ async function openResearchLanding(candidate, button) {
         copyShopify.disabled = false;
       }
       if (result) showLanding();
-      form.onsubmit = (event) => {
+      for (const [key, id] of [['nicho', '#dkNiche'], ['temporada', '#dkSeason']]) {
+    $(id, panel).onchange = (event) => {
+      CZ.search[key] = event.target.value;
+      persistDkSearch();
+      updateRankButton();
+    };
+  }
+  form.onsubmit = (event) => {
         event.preventDefault();
         if ($('#czLandingGenerate', form).disabled) return;
         busy($('#czLandingGenerate', form), async () => {

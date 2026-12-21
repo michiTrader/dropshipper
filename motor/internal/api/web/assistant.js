@@ -16,6 +16,109 @@
   let orderContext = null;
   let recognition = null;
 
+  let personalityMode = false;
+  let sessionEpoch = 0;
+  const personalityButton = document.createElement('button');
+  personalityButton.className = 'btn small';
+  personalityButton.type = 'button';
+  personalityButton.textContent = 'Personalidad';
+  personalityButton.title = 'Solicitar un cambio de personalidad para el agente de este negocio';
+  personalityButton.setAttribute('aria-pressed', 'false');
+  personalityButton.style.marginBottom = '8px';
+  form.prepend(personalityButton);
+
+  function setPersonalityMode(active) {
+    personalityMode = active;
+    personalityButton.setAttribute('aria-pressed', String(active));
+    personalityButton.classList.toggle('primary', active);
+    input.placeholder = active ? 'Describe cómo quieres que responda tu agente…' : 'Escríbele a Laia…';
+  }
+  personalityButton.onclick = () => {
+    setPersonalityMode(!personalityMode);
+    status.textContent = personalityMode ? 'Laia propondrá cambios; tú decides si se aplican.' : '';
+    input.focus();
+  };
+
+  const preferenceLabels = {
+    perfil: 'Perfil', longitud: 'Extensión', trato: 'Tratamiento', calidez: 'Calidez', emojis: 'Emojis', idioma: 'Idioma',
+    saludo: 'Saludo', precio: 'Pregunta por el precio', comparar: 'Comparación', envio: 'Envío',
+    objecion: 'Objeción al precio', desconfia: 'Desconfianza', duda: 'Dudas', cancela: 'Cancelación',
+    reclamo: 'Reclamos', audio: 'Audio no entendido', compra: 'Intención de compra',
+  };
+  const preferenceValues = {
+    directo: 'Directo', equilibrado: 'Equilibrado', cordial: 'Cordial', consultivo: 'Consultivo', profesional: 'Profesional',
+    tecnico: 'Técnico', personalizado: 'Personalizado', tu: 'Tú', usted: 'Usted', adaptar: 'Adaptar al cliente',
+    breve: 'Breve', normal: 'Normal', detallada: 'Detallada', sobria: 'Sobria', cercana: 'Cercana',
+    ninguno: 'Ninguno', discretos: 'Discretos', expresivos: 'Expresivos', colombiano: 'Colombiano', neutro: 'Neutro',
+    presentacion: 'Presentación', segun_cliente: 'Según el cliente', solo: 'Solo el precio', contexto: 'Precio con contexto',
+    datos: 'Datos verificados', orientar: 'Orientar', plazo: 'Solo el plazo', explicar: 'Explicar condiciones',
+    aceptar: 'Reconocer el presupuesto', alternativas: 'Alternativas solicitadas', evidencia: 'Evidencia verificable',
+    humano: 'Ofrecer atención humana', dar_espacio: 'Dar espacio', aclarar: 'Aclarar', directa: 'Directa',
+    empatica: 'Empática', texto: 'Pedir texto', reintento: 'Ofrecer reintento', pasos: 'Por pasos', resumen: 'Resumen',
+  };
+
+  function renderPersonalityProposal(bubble, proposal, epoch) {
+    const before = { perfil: proposal.antes.perfil, ...proposal.antes.estilo, ...proposal.antes.situaciones };
+    const after = { perfil: proposal.despues.perfil, ...proposal.despues.estilo, ...proposal.despues.situaciones };
+    const list = document.createElement('ul');
+    list.style.paddingInlineStart = '1.2em';
+    for (const key of Object.keys(preferenceLabels)) {
+      if (before[key] === after[key]) continue;
+      const item = document.createElement('li');
+      item.textContent = preferenceLabels[key] + ': ' + (preferenceValues[before[key]] || 'Predeterminado')
+        + ' → ' + (preferenceValues[after[key]] || 'Predeterminado');
+      list.append(item);
+    }
+    const expiry = document.createElement('p');
+    expiry.className = 'small muted';
+    expiry.textContent = 'Válida durante ' + proposal.vigencia_minutos + ' minutos.';
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.flexWrap = 'wrap';
+    actions.style.gap = '8px';
+    const apply = document.createElement('button');
+    const discard = document.createElement('button');
+    apply.type = discard.type = 'button';
+    apply.className = 'btn primary small';
+    discard.className = 'btn small';
+    apply.textContent = 'Aplicar cambios';
+    discard.textContent = 'Descartar';
+    actions.append(apply, discard);
+    bubble.append(list, expiry, actions);
+    async function decide(confirmed) {
+      if (sessionEpoch !== epoch || $('#app').classList.contains('hidden')) return;
+      apply.disabled = discard.disabled = true;
+      try {
+        await post('/api/asistente', {
+          modo: confirmed ? 'aplicar_personalidad' : 'descartar_personalidad',
+          propuesta_id: proposal.id, confirmar: confirmed,
+        });
+        expiry.textContent = confirmed ? 'Personalidad guardada para los próximos mensajes.' : 'Propuesta descartada.';
+        actions.remove();
+        if (confirmed && route().view === 'ajustes') {
+          // Synchronize only the reviewed fields, preserving unsaved changes
+          // elsewhere in the owner's settings form.
+          const settingsForm = document.getElementById('ajForm');
+          for (const key of Object.keys(preferenceLabels)) {
+            if (before[key] === after[key]) continue;
+            const fieldName = key === 'perfil' ? 'persona_perfil'
+              : Object.hasOwn(proposal.despues.estilo, key) ? 'estilo_' + key : 'situacion_' + key;
+            const field = settingsForm?.elements.namedItem(fieldName);
+            if (field) field.value = after[key] || '';
+          }
+        }
+      } catch (err) {
+        expiry.textContent = err.message;
+        // A failed approval is consumed on the server, so require a fresh
+        // proposal rather than imply that repeating might apply unseen data.
+        if (confirmed) actions.remove();
+        else apply.disabled = discard.disabled = false;
+      }
+    }
+    apply.onclick = () => decide(true);
+    discard.onclick = () => decide(false);
+  }
+
   function context() {
     const { view, arg } = route();
     const vista = $('#nav a[data-view="' + view + '"] span')?.textContent || 'DropShipper';
@@ -119,7 +222,13 @@
   function refresh() {
     const locked = $('#app').classList.contains('hidden');
     toggle.classList.toggle('hidden', locked);
-    if (locked && !panel.classList.contains('hidden')) close();
+    if (locked) {
+      sessionEpoch++;
+      history.replaceChildren();
+      messages.length = 0;
+      setPersonalityMode(false);
+      if (!panel.classList.contains('hidden')) close();
+    }
     const view = route().view;
     if (view !== 'cazador') selected = null;
     if (view !== 'pedidos') orderContext = null;
@@ -200,9 +309,19 @@
     cancelDictation();
     const bubble = append('user', question);
     input.value = '';
-    send.disabled = mic.disabled = true;
-    status.textContent = 'Consultando al asistente…';
+    send.disabled = mic.disabled = personalityButton.disabled = true;
+    const mode = personalityMode;
+    const epoch = sessionEpoch;
+    status.textContent = mode ? 'Preparando propuesta…' : 'Consultando al asistente…';
     try {
+      if (mode) {
+        const result = await post('/api/asistente', { modo: 'proponer_personalidad', pregunta: question });
+        if (sessionEpoch !== epoch) return;
+        const review = append('assistant', result.respuesta);
+        if (result.propuesta) renderPersonalityProposal(review, result.propuesta, epoch);
+        status.textContent = '';
+        return;
+      }
       const snapshot = context();
       const editor = snapshot.producto?.fuente === 'editor' ? selected : null;
       if (editor?.evaluate) {
@@ -210,16 +329,18 @@
         if (verdict) snapshot.producto = productEvidence({ ...editor.product, veredicto: verdict }, 'editor', true);
       }
       const result = await post('/api/asistente', { pregunta: question, panel: snapshot, historial: messages.slice(-8) });
+      if (sessionEpoch !== epoch) return;
       messages.push({ role: 'user', content: question }, { role: 'assistant', content: result.respuesta.slice(0, 1800) });
       if (messages.length > 8) messages.splice(0, messages.length - 8);
       append('assistant', result.respuesta, result.html);
       status.textContent = '';
     } catch (error) {
+      if (sessionEpoch !== epoch) return;
       bubble.remove();
       if (!input.value) input.value = question;
       status.textContent = error.message;
     } finally {
-      send.disabled = mic.disabled = false;
+      send.disabled = mic.disabled = personalityButton.disabled = false;
     }
   };
 

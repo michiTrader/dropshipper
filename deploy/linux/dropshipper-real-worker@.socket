@@ -1,0 +1,12 @@
+# Opt-in foundation only. The stable broker group can connect; only the
+# per-worker IPC key authorizes the bounded request.
+[Unit]
+Description=Dropshipper private real Motor IPC socket %i
+[Socket]
+ListenStream=/run/dropshipper-real-worker-%i.sock
+SocketUser=root
+SocketGroup=dropshipper-auth
+SocketMode=0660
+RemoveOnStop=true
+[Install]
+WantedBy=sockets.target

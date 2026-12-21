@@ -4,18 +4,51 @@
 const sw = (name, title, desc, on) => `<label class="switch"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><div><b>${title}</b><span>${desc}</span></div></label>`;
 const pctField = (name, label, frac, help) => `<label class="field"><span>${label}</span><div class="suffix"><input name="${name}" type="number" step="0.5" min="0" max="100" value="${Math.round((Number(frac) || 0) * 1000) / 10}"><em>%</em></div>${help ? `<small>${help}</small>` : ''}</label>`;
 
+// Preferences are enumerated on both the UI and server. Blank means inherit.
+const personaProfiles = [['equilibrado','Equilibrado'],['directo','Directo'],['cordial','Cordial'],['consultivo','Consultivo'],['profesional','Profesional'],['tecnico','Técnico'],['personalizado','Personalizado']];
+const personaStyles = [
+  ['longitud','Extensión',[['breve','Breve'],['normal','Normal'],['detallada','Detallada si lo necesita']]],
+  ['trato','Tratamiento',[['tu','Tú'],['usted','Usted'],['adaptar','Adaptarse al cliente']]],
+  ['calidez','Calidez',[['sobria','Sobria'],['cordial','Cordial'],['cercana','Cercana']]],
+  ['emojis','Emojis',[['ninguno','Ninguno'],['discretos','Discretos'],['expresivos','Hasta dos']]],
+  ['idioma','Variante del español',[['colombiano','Colombiana'],['neutro','Neutra']]],
+  ['saludo','Saludo',[['breve','Breve'],['presentacion','Presentación inicial'],['segun_cliente','Según el cliente']]],
+];
+const personaSituations = [
+  ['precio','Consulta de precio',[['solo','Solo el dato solicitado'],['contexto','Añadir condición relevante']]],
+  ['comparar','Comparación',[['datos','Características verificadas'],['orientar','Orientar según necesidad']]],
+  ['envio','Consulta de envío',[['plazo','Plazo directo'],['explicar','Explicar condiciones']]],
+  ['objecion','Objeción de precio',[['aceptar','Respetar presupuesto'],['alternativas','Alternativas si las pide']]],
+  ['desconfia','Desconfianza',[['evidencia','Evidencia verificable'],['humano','Ofrecer atención humana']]],
+  ['duda','Indecisión',[['dar_espacio','Dar espacio'],['aclarar','Aclarar sin insistir']]],
+  ['cancela','Cancelación',[['directa','Reconocer y tramitar'],['empatica','Empatía y siguiente paso']]],
+  ['reclamo','Reclamo',[['breve','Reconocer y derivar'],['empatica','Explicar y derivar']]],
+  ['audio','Audio incomprensible',[['texto','Pedir texto'],['reintento','Pedir texto o reenvío']]],
+  ['compra','Compra explícita',[['pasos','Datos por pasos'],['resumen','Lista corta de datos faltantes']]],
+];
+const personaSelect = (name, label, value, options, inherit = true) => `<label class="field"><span>${esc(label)}</span><select name="${esc(name)}">${inherit ? '<option value="">Automático</option>' : ''}${options.map(([key,text]) => `<option value="${esc(key)}" ${value === key ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+const personaControls = (prefix, data, choices) => choices.map(([key,label,options]) => personaSelect(prefix + key, label, (data || {})[key], options)).join('');
+
 async function renderAjustes() {
   const cfg = await api('/api/ajustes');
   const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {};
   $('#ajustes').innerHTML = `
     <div class="view-head"><div><h2>Ajustes</h2><div class="sub">Datos del negocio y reglas de funcionamiento. Los cambios se aplican al instante, sin reiniciar.</div></div></div>
     <form id="ajForm" autocomplete="off">
-      <div class="card"><div class="card-head"><span class="ico">${ic('user', 18)}</span><div><h3>Tienda y vendedor virtual</h3><div class="desc">Cómo se presenta la IA ante tus clientes.</div></div></div>
+      <div class="card"><div class="card-head"><span class="ico">${ic('user', 18)}</span><div><h3>Tienda</h3><div class="desc">Datos de este negocio.</div></div></div>
         <div class="fgrid">
           ${fld('nombre_tienda', 'Nombre de la tienda', n.nombre_tienda)}${fld('ciudad', 'Ciudad base', n.ciudad)}
-          ${fld('persona_nombre', 'Nombre del vendedor', p.nombre, { help: 'El nombre con que se presenta en WhatsApp.' })}${fld('persona_rol', 'Rol', p.rol, { ph: 'Asesora de bienestar' })}
-          <label class="field full"><span>Tono de comunicación</span><textarea name="persona_tono" rows="2" style="width:100%">${esc(p.tono)}</textarea><small>Ejemplo: cercano, respetuoso, sin presionar, en español colombiano.</small></label>
         </div></div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('message', 18)}</span><div><h3>Personalidad del agente</h3><div class="desc">Elige un estilo propio de este negocio. Se aplica a nuevas respuestas.</div></div></div>
+        <div class="fgrid">
+          ${fld('persona_nombre', 'Nombre del asistente', p.nombre, { help: 'Nombre con el que se identifica como asistente virtual.' })}${fld('persona_rol', 'Rol', p.rol, { ph: 'Asistente de ventas' })}
+          ${personaSelect('persona_perfil', 'Personalidad', p.perfil || 'equilibrado', personaProfiles, false)}
+        </div>
+        <details style="margin-top:12px"><summary>Personalizar forma de hablar</summary><div class="fgrid" style="margin-top:12px">${personaControls('estilo_', p.estilo, personaStyles)}</div></details>
+        <details style="margin-top:12px"><summary>Configurar situaciones</summary><div class="fgrid" style="margin-top:12px">${personaControls('situacion_', p.situaciones, personaSituations)}</div></details>
+        ${p.tono ? `<details style="margin-top:12px"><summary>Nota anterior (solo referencia)</summary><p class="muted">${esc(p.tono)}</p></details>` : ''}
+        <p class="small muted">Siempre debe reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona. Estas reglas no se pueden cambiar aquí.</p>
+      </div>
 
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc">La IA conversa; tú decides cuándo se compromete dinero. Puedes darle permiso para aprobar sola los pedidos de bajo riesgo.</div></div></div>
         ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', 'Si está apagado, cada pedido espera tu aprobación (recomendado al empezar).', a.auto_aprobar_pedidos)}
@@ -77,7 +110,10 @@ async function renderAjustes() {
     const g = formData(e.target); const ck = (k) => e.target[k].checked; const num = (k) => Number(g[k]) || 0;
     const body = {
       nombre_tienda: g.nombre_tienda.trim(), ciudad: g.ciudad.trim(),
-      persona: { nombre: g.persona_nombre.trim(), rol: g.persona_rol.trim(), tono: g.persona_tono.trim() },
+      persona: { nombre: g.persona_nombre.trim(), rol: g.persona_rol.trim(), perfil: g.persona_perfil,
+        estilo: Object.fromEntries(personaStyles.map(([key]) => [key, g['estilo_' + key] || ''])),
+        situaciones: Object.fromEntries(personaSituations.map(([key]) => [key, g['situacion_' + key] || ''])),
+      },
       autonomia: { auto_aprobar_pedidos: ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },

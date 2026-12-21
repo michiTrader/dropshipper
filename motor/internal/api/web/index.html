@@ -39,19 +39,19 @@
     <div class="brand"><img class="logo" src="/icon.svg" alt=""><div>Dropshipper<small>Motor de ventas</small></div></div>
     <nav id="nav" aria-label="Navegación principal">
       <a href="#inicio" data-view="inicio"><i data-ic="home"></i><span>Inicio</span></a>
-      <a href="#aprobaciones" data-view="aprobaciones" aria-label="Aprobaciones"><i data-ic="check-circle"></i><span class="nav-full-label">Aprobaciones</span><span class="nav-short-label" aria-hidden="true">Aprobar</span><span class="badge" id="badgeAprob"></span></a>
       <a href="#chats" data-view="chats" aria-label="Conversaciones"><i data-ic="message"></i><span class="nav-full-label">Conversaciones</span><span class="nav-short-label" aria-hidden="true">Chats</span><span class="badge" id="badgeChats"></span></a>
-      <a href="#pedidos" data-view="pedidos"><i data-ic="package"></i><span>Pedidos</span></a>
+      <a href="#pedidos" data-view="pedidos"><i data-ic="package"></i><span>Pedidos</span><span class="badge mobile-approval-badge" id="badgePedidos" aria-hidden="true"></span></a>
       <a href="#cazador" data-view="cazador" aria-label="Búsqueda de productos"><i data-ic="search"></i><span class="nav-full-label">Búsqueda de productos</span><span class="nav-short-label" aria-hidden="true">Buscar</span></a>
+      <a href="#aprobaciones" data-view="aprobaciones" aria-label="Aprobaciones"><i data-ic="check-circle"></i><span class="nav-full-label">Aprobaciones</span><span class="nav-short-label" aria-hidden="true">Aprobar</span><span class="badge" id="badgeAprob"></span></a>
       <a href="#simulador" data-view="simulador"><i data-ic="flask"></i><span>Simulador</span></a>
       <div class="nav-group">Configuración</div>
       <a href="#productos" data-view="productos"><i data-ic="tag"></i><span>Productos</span></a>
       <a href="#envios" data-view="envios"><i data-ic="truck"></i><span>Envíos</span></a>
       <a href="#conexiones" data-view="conexiones"><i data-ic="plug"></i><span>Conexiones</span><span class="badge" id="badgeConn" style="background:var(--warn)"></span></a>
       <a href="#ajustes" data-view="ajustes"><i data-ic="sliders"></i><span>Ajustes</span></a>
-      <button id="mobileNavToggle" type="button" aria-haspopup="dialog" aria-expanded="false"><i data-ic="grid"></i><span>Más</span></button>
+      <button id="mobileNavToggle" type="button" aria-haspopup="dialog" aria-controls="modalBox" aria-expanded="false"><i data-ic="grid"></i><span>Más</span></button>
     </nav>
-    <div class="sidebar-foot theme-toggle-desktop"><button class="btn theme-toggle" id="themeToggle" type="button" title="Cambiar tema"><span id="themeIcon"></span><span id="themeLabel" class="theme-label">Tema</span></button></div>
+    <div class="sidebar-foot theme-toggle-desktop"><button class="btn theme-toggle" id="themeToggle" type="button" title="Cambiar tema"><span id="themeIcon"></span><span id="themeLabel" class="theme-label">Tema</span></button><button type="button" class="btn theme-toggle desktop-sounds" id="navSounds" title="Sonidos" aria-label="Configurar sonidos"><i data-ic="bell"></i><span class="theme-label">Sonidos</span></button></div>
   </aside>
 
   <div class="workspace">
@@ -85,7 +85,7 @@
     </section>
 
     <section id="view-aprobaciones" class="view">
-      <div class="view-head"><div><h2>Aprobaciones</h2><div class="sub">Tú decides cuándo se compromete dinero: la IA conversa y prepara, tú apruebas.</div></div></div>
+      <div class="view-head"><div><h2 tabindex="-1">Aprobaciones</h2><div class="sub">Tú decides cuándo se compromete dinero: la IA conversa y prepara, tú apruebas.</div></div><a class="btn small" href="#pedidos"><i data-ic="package"></i> Todos los pedidos</a></div>
       <div class="section-title">Pedidos por aprobar</div>
       <div id="approvalCards" class="cards"></div>
       <div class="section-title" style="margin-top:22px">Pagos anticipados pendientes</div>
@@ -109,14 +109,16 @@
     </section>
 
     <section id="view-pedidos" class="view">
-      <div class="view-head"><div><h2>Pedidos</h2><div class="sub">Historial completo y seguimiento de envíos.</div></div>
-        <span class="spacer"></span>
-        <button class="btn small" id="orderCleanSim" title="Borra los pedidos que salieron del Simulador">Borrar pedidos del simulador</button>
-        <select id="orderFilter">
+      <div class="view-head"><div><h2 tabindex="-1">Pedidos</h2><div class="sub">Historial completo y seguimiento de envíos.</div></div>
+        <a class="btn small order-approval-link" href="#aprobaciones"><i data-ic="check-circle"></i> Aprobaciones <span class="badge" id="badgeAprobQuick" aria-hidden="true"></span></a>
+      </div>
+      <div class="order-toolbar">
+        <select id="orderFilter" aria-label="Filtrar pedidos">
           <option value="">Todos</option><option value="borrador">Borrador</option><option value="esperando_pago">Esperando pago</option>
           <option value="por_aprobar">Por aprobar</option><option value="aprobado">Aprobado</option><option value="en_dropi">En Dropi</option>
           <option value="en_transito,entregado,novedad,devuelto">Enviados y entregados</option><option value="rechazado,cancelado">Rechazados o cancelados</option>
         </select>
+        <button class="btn small" type="button" id="orderTools" aria-haspopup="dialog" aria-controls="modalBox"><i data-ic="sliders"></i> Opciones</button>
       </div>
       <div class="card table-wrap"><table class="table" id="orderTable"></table></div>
     </section>

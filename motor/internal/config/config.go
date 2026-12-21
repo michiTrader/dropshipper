@@ -117,9 +117,12 @@ type Negocio struct {
 
 // Persona describes how the seller agent presents itself.
 type Persona struct {
-	Nombre string `yaml:"nombre" json:"nombre"`
-	Rol    string `yaml:"rol" json:"rol"`
-	Tono   string `yaml:"tono" json:"tono"`
+	Nombre      string            `yaml:"nombre" json:"nombre"`
+	Rol         string            `yaml:"rol" json:"rol"`
+	Tono        string            `yaml:"tono" json:"tono"` // Legacy text retained for reference.
+	Perfil      string            `yaml:"perfil" json:"perfil"`
+	Estilo      PersonaStyle      `yaml:"estilo" json:"estilo"`
+	Situaciones PersonaSituations `yaml:"situaciones" json:"situaciones"`
 }
 
 // Pagos configures how advance payments are collected.

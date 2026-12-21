@@ -168,6 +168,31 @@ func TestDropkillerConnectSearchAndDisconnect(t *testing.T) {
 		products[1].Rank != 2 || products[1].Sales7d != 14 || products[2].Rank != 0 || products[3].Rank != 0 {
 		t.Fatalf("expected both eligible cars across catalog pages, excluding sold-out and low-sales cars: %+v", catalogRanking)
 	}
+	filteredCatalog := env.do("POST", "/api/dropkiller/catalogo", map[string]any{"busqueda": "carro control", "nicho": "hogar"})
+	if filteredCatalog.Code != 200 {
+		t.Fatalf("filtered catalog: %s", filteredCatalog.Body)
+	}
+	var discoveryPage struct {
+		Products []discoveryMatch `json:"productos"`
+		Reviewed int              `json:"revisados"`
+		Total    int              `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(filteredCatalog.Body), &discoveryPage); err != nil || len(discoveryPage.Products) != 0 || discoveryPage.Reviewed < 4 || discoveryPage.Total != 0 {
+		t.Fatalf("expected no matches after checking paginated cars: %s (%v)", filteredCatalog.Body, err)
+	}
+	filteredCatalog = env.do("POST", "/api/dropkiller/catalogo", map[string]any{"busqueda": "carro control", "nicho": "ocio"})
+	discoveryPage.Products = nil
+	if err := json.Unmarshal([]byte(filteredCatalog.Body), &discoveryPage); filteredCatalog.Code != 200 || err != nil || len(discoveryPage.Products) != 2 || len(discoveryPage.Products[0].Evidence) != 1 {
+		t.Fatalf("expected an evidenced niche match: %s (%v)", filteredCatalog.Body, err)
+	}
+	filteredRank := env.do("POST", "/api/dropkiller/propuestas", map[string]any{"busqueda": "carro control", "catalogo": true, "nicho": "ocio"})
+	if err := json.Unmarshal([]byte(filteredRank.Body), &discoveryPage); filteredRank.Code != 200 || err != nil || len(discoveryPage.Products) != 4 || len(discoveryPage.Products[0].Evidence) != 1 || discoveryPage.Products[0].Rank != 1 {
+		t.Fatalf("filtered ranking lost evidence or rank: %s (%v)", filteredRank.Body, err)
+	}
+	invalidFilter := env.do("POST", "/api/dropkiller/catalogo", map[string]any{"temporada": "inexistente"})
+	if invalidFilter.Code == 200 {
+		t.Fatal("unexpected successful request for unknown filter")
+	}
 	for _, query := range []string{"", "Lámpara", "Lamparas"} {
 		r := env.do("POST", "/api/dropkiller/productos", map[string]string{"busqueda": query})
 		var list []store.Candidate
