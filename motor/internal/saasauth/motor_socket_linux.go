@@ -29,3 +29,20 @@ func (s *Server) ConfigureTestMotorSockets(sockets map[string]string) error {
 	}
 	return s.ConfigureTestMotorReaders(readers)
 }
+
+// ConfigureTestMotorSupervisor accepts only an explicit set of reservations
+// from the trusted test harness. Membership checks still precede every access.
+// The caller owns supervisor shutdown; the production command never calls it.
+func (s *Server) ConfigureTestMotorSupervisor(supervisor *motorpreview.Supervisor, ids []string) error {
+	if supervisor == nil || len(ids) > 8 {
+		return errors.New("supervisor de prueba inválido")
+	}
+	readers := make(map[string]TestMotorReader, len(ids))
+	for _, id := range ids {
+		if _, exists := readers[id]; exists {
+			return errors.New("instancia de prueba repetida")
+		}
+		readers[id] = func(ctx context.Context) (store.TestMotorOverview, error) { return supervisor.Read(ctx, id) }
+	}
+	return s.ConfigureTestMotorReaders(readers)
+}

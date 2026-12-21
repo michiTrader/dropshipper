@@ -65,8 +65,8 @@ counts. No redirects, arbitrary routes, external connections or real data.
 duplicate configured socket paths and gives each registry reservation its own
 read callback; the browser never supplies a path or worker ID. Misconfigured
 identities return unavailable instead of another workspace's result. The
-standalone `test-motor-worker` command accepts only a synthetic identity and
-uses a fresh in-memory DB. It does not start the legacy Motor.
+standalone `test-motor-worker` command accepts a synthetic identity and
+uses a fresh in-memory DB by default. It does not start the legacy Motor.
 
 The existing SaaS selector requests the overview of each selected workspace
 and displays it only if a test reader is assigned. It clears the previous
@@ -89,5 +89,44 @@ changes, all data synthetic):
 DS_REQUIRE_UNIX_SOCKET=1 go test ./internal/motorpreview ./internal/saasauth -run 'TestSeparateProcess|TestFixedEndpoint|TestMotorSocketRoutingAcrossProcesses|TestOverviewDecoding' -count=1 -v
 ```
 The environment flag makes lack of socket support a failure rather than a
-silent skip. The development environment blocked AF_UNIX; the actual
-separate-process tests still have to pass on the target host.
+silent skip. The development environment blocked AF_UNIX; the user confirmed all four transport tests passed on the target VPS.
+
+
+## Managed synthetic lifecycle and persistent test state
+
+The trusted Linux Supervisor starts only the configured executable with a
+fixed set of arguments, stripped environment, bounded startup, worker ID
+validation, a limit of eight active synthetic workers, explicit stop and
+shutdown, and retry backoff after unexpected termination. Workers exit if the
+supervisor's input pipe closes. No web endpoint configures the executable,
+state path or worker ID; ConfigureTestMotorSupervisor maps only explicitly
+reserved test IDs. The production saas-auth command still does not call it.
+
+A new synthetic state root can only be created as a fresh private directory
+by the test harness. Each worker uses a private directory named with its
+opaque ID, exact identity marker, exclusive file lock, and its own SQLite
+database. Existing unmarked roots, unexpected files, wrong identities,
+symlinks, shared or nonprivate state files, and a second opener are rejected.
+The test launcher does not accept a database path or import real data.
+A crash during first creation may leave an incomplete state directory which
+is intentionally rejected; investigate rather than repurposing it.
+
+The local state tests cover restart persistence, distinct messages with
+identical contact IDs, and rejection of unsafe state. Actual child process
+recovery tests require Unix sockets on the target host and build the
+synthetic executable from this checkout. From motor, run:
+
+```sh
+DS_REQUIRE_UNIX_SOCKET=1 go test ./internal/motorpreview ./internal/saasauth -run 'TestSyntheticState|TestSupervisor|TestManagedMotorRecovery' -count=1 -v
+```
+
+No service installation, network exposure, real records, or production
+routing is involved. The tests exercise explicit stop, process loss and
+restart, separate persistent data, registry reopen and membership checks.
+The test supervisor is still a same-UID prototype and serializes access;
+it is not a production OS isolation boundary or production worker pool. A
+killed worker can leave its private socket directory until separately cleaned.
+The original panel has absolute API and media paths; it must not be blindly
+reverse proxied under a dynamic workspace. Production needs an authenticated
+IPC boundary between separate identities, scoped legacy routes and asset
+handling, external-side-effect guards, recovery and capacity verification.

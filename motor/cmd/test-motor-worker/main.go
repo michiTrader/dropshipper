@@ -1,12 +1,14 @@
 //go:build linux
 
 // test-motor-worker is a local synthetic preview worker. It accepts no database
-// path or credentials and creates a fresh, empty, in-memory database each run.
+// path or credentials and uses a fresh in-memory database or an explicitly prepared synthetic root.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -18,16 +20,29 @@ import (
 
 func main() {
 	id := flag.String("id", "", "synthetic worker identity (required)")
+	root := flag.String("state-root", "", "prepared private synthetic root (optional)")
+	supervised := flag.Bool("supervised", false, "exit when supervisor input closes")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected arguments")
 	}
-	st, err := store.OpenPath(":memory:")
-	if err != nil {
-		log.Fatal(err)
+	var read func(context.Context) (store.TestMotorOverview, error)
+	if *root == "" {
+		st, err := store.OpenPath(":memory:")
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer st.Close()
+		read = st.ReadTestMotorOverview
+	} else {
+		state, err := motorpreview.OpenSyntheticState(*root, *id)
+		if err != nil {
+			log.Fatal("synthetic state unavailable")
+		}
+		defer state.Close()
+		read = state.Store.ReadTestMotorOverview
 	}
-	defer st.Close()
-	worker, err := motorpreview.Start(*id, st.ReadTestMotorOverview)
+	worker, err := motorpreview.Start(*id, read)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -35,6 +50,17 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
-	fmt.Println(worker.Socket())
-	<-stop
+	if _, err = fmt.Println(worker.Socket()); err != nil {
+		return
+	}
+	if *supervised {
+		done := make(chan struct{})
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); close(done) }()
+		select {
+		case <-done:
+		case <-stop:
+		}
+	} else {
+		<-stop
+	}
 }
