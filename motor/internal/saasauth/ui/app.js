@@ -41,6 +41,8 @@ function choose(id){
 let motorOverviewGeneration=0;
 function clearMotorOverview(){
   motorOverviewGeneration++;
+  if(typeof window!=="undefined")window.isolatedMotor?.reset();
+  if($('motor-isolated-open'))visible('motor-isolated-open',false);
   visible('motor-overview',false);
   $('motor-overview-status').textContent='';
   $('motor-overview-counts').replaceChildren();
@@ -83,7 +85,8 @@ async function loadMotorOverview(w){
     for(const [key,label] of fields){
       const cell=node('div');cell.append(node('dt',label),node('dd',String(data.resumen[key])));list.append(cell)
     }
-    showStatus(isolated?'Motor aislado · Resumen de solo lectura':'Motor de pruebas · Solo lectura');
+    showStatus(isolated?'Motor aislado · Datos de este negocio':'Motor de pruebas · Solo lectura');
+    if(isolated&&$('motor-isolated-open'))visible('motor-isolated-open',true);
     if(!isolated&&data.panel_disponible===true){$('motor-panel-link').href='/saas/motor/'+encodeURIComponent(w.id)+'/';visible('motor-panel-link',true)}
     visible('motor-overview',true);
   }catch(e){showStatus('No se pudo consultar el estado del Motor.')}

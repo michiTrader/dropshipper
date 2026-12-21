@@ -36,23 +36,24 @@ type pendingLogin struct {
 }
 
 type Server struct {
-	origin           string
-	registry         *tenancy.Registry
-	provider         Provider
-	mu               sync.Mutex
-	pending          map[string]pendingLogin
-	cloudVerifier    saascloud.Verifier
-	cloudKey         []byte
-	webhookSecret    string
-	webhookToken     string
-	webLink          *saasweb.Service
-	pilot            *pilotLogin
-	legacy           *legacyBridge
-	realMotorReaders map[string]RealMotorReader
-	testMotorReaders map[string]TestMotorReader
-	testPanelReaders map[string]TestPanelReader
-	autoTestOverview func(context.Context, string) (store.TestMotorOverview, error)
-	autoTestPanel    func(context.Context, string) (store.TestMotorPanel, error)
+	origin              string
+	registry            *tenancy.Registry
+	provider            Provider
+	mu                  sync.Mutex
+	pending             map[string]pendingLogin
+	cloudVerifier       saascloud.Verifier
+	cloudKey            []byte
+	webhookSecret       string
+	webhookToken        string
+	webLink             *saasweb.Service
+	pilot               *pilotLogin
+	legacy              *legacyBridge
+	realMotorReaders    map[string]RealMotorReader
+	realMotorOperations map[string]RealMotorOperations
+	testMotorReaders    map[string]TestMotorReader
+	testPanelReaders    map[string]TestPanelReader
+	autoTestOverview    func(context.Context, string) (store.TestMotorOverview, error)
+	autoTestPanel       func(context.Context, string) (store.TestMotorPanel, error)
 }
 
 func ValidateOrigin(origin string) error {
@@ -110,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /salud", func(w http.ResponseWriter, r *http.Request) { sendJSON(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /saas/{$}", workspaceAsset("index.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /saas/isolated.js", workspaceAsset("isolated.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/app.js", workspaceAsset("app.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/operations.js", workspaceAsset("operations.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /saas/whatsapp.js", workspaceAsset("whatsapp.js", "application/javascript; charset=utf-8"))
@@ -136,6 +138,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}", s.getWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}/motor/overview", s.testMotorOverview)
+	mux.HandleFunc("GET /api/workspaces/{id}/motor/catalog", s.realCatalog)
+	mux.HandleFunc("GET /api/workspaces/{id}/motor/conversations", s.realContacts)
+	mux.HandleFunc("GET /api/workspaces/{id}/motor/conversations/{contact}/messages", s.realConversation)
+	mux.HandleFunc("PUT /api/workspaces/{id}/motor/catalog/{sku}/active", s.realProductActive)
 	mux.HandleFunc("POST /api/workspaces/{id}/motor/open", s.openLegacy)
 	mux.HandleFunc("GET /saas/motor/{id}/{$}", s.testPanelPage)
 	mux.HandleFunc("GET /saas/motor/{id}/data", s.testPanelData)

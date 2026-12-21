@@ -190,3 +190,23 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 @media(max-width:600px){.top-actions{gap:6px}.top-actions .account{gap:6px}.top-actions .account span{display:none}.top-actions #logout{font-size:.8rem;min-height:40px;padding:7px 10px}}
 
 .motor-overview{margin:0 0 18px;padding:14px 18px}.motor-overview p{margin:0 0 10px;font-size:.88rem}.motor-overview dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin:0}.motor-overview dl:empty{display:none}.motor-overview dt{font-size:.82rem;color:var(--muted)}.motor-overview dd{font-weight:700;font-size:1.2rem;margin:2px 0 0}
+
+/* Business-scoped operational panel */
+.isolated-panel{min-width:0;padding:18px;margin-bottom:18px}
+.isolated-panel .module-heading{align-items:flex-start;gap:12px;flex-wrap:wrap}
+.isolated-panel .module-heading>div{min-width:0}
+.isolated-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.isolated-nav [aria-current="page"]{color:var(--accent);font-weight:700;box-shadow:inset 0 0 0 1px currentColor}
+.isolated-note{font-size:.9rem;color:var(--muted);overflow-wrap:anywhere}
+.isolated-filter{display:flex;flex-direction:row;align-items:center;gap:6px;margin:10px 0}
+.isolated-filter input{width:auto;height:auto;box-shadow:none}
+.isolated-row{display:flex;gap:.75rem;align-items:center;justify-content:space-between;min-width:0}
+.isolated-row>div{min-width:0;overflow-wrap:anywhere}
+.isolated-row button{flex-shrink:0}
+.isolated-detail{margin-top:1rem;border-top:1px solid var(--border);padding-top:1rem}
+#isolated-messages{display:grid;gap:9px;padding:10px 0;max-height:65vh;overflow:auto}
+.isolated-message{border:1px solid var(--border);border-radius:1rem;padding:.75rem;overflow-wrap:anywhere;max-width:95%;justify-self:start;min-width:0}
+.isolated-message.out{justify-self:end;border-color:var(--accent)}
+.isolated-message p{white-space:pre-wrap;margin:.4rem 0 0}
+.isolated-message small{color:var(--muted)}
+@media(max-width:600px){.isolated-panel{padding:14px}.isolated-nav button{flex:1 1 40%}.isolated-message{max-width:100%}.isolated-row{flex-wrap:wrap}}

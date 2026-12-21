@@ -40,6 +40,18 @@ type Snapshot struct {
 }
 
 func NewHandler(id, key string, read func(context.Context) (store.Stats, error)) (http.Handler, error) {
+	return newHandler(id, key, read, nil)
+}
+
+// NewStoreHandler exposes the bounded operational view of this worker database.
+func NewStoreHandler(id, key string, st *store.Store) (http.Handler, error) {
+	if st == nil {
+		return nil, errors.New("invalid worker store")
+	}
+	return newHandler(id, key, st.Stats, st)
+}
+
+func newHandler(id, key string, read func(context.Context) (store.Stats, error), st *store.Store) (http.Handler, error) {
 	if !ValidID(id) || ValidateKey(key) != nil || read == nil {
 		return nil, errors.New("invalid worker IPC configuration")
 	}
@@ -53,12 +65,20 @@ func NewHandler(id, key string, read func(context.Context) (store.Stats, error))
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if r.Host != Host || r.RequestURI != Endpoint || r.Method != http.MethodGet || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		if r.Host != Host {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
+		if r.URL.Path != Endpoint && st != nil {
+			serveOperations(ctx, w, r, id, st)
+			return
+		}
+		if r.RequestURI != Endpoint || r.Method != http.MethodGet || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
 		stats, err := read(ctx)
 		if err != nil {
 			http.Error(w, "overview unavailable", http.StatusServiceUnavailable)

@@ -24,7 +24,7 @@ const prefix = "dropshipper-real-worker-"
 func StatePath(id string) string  { return "/var/lib/" + prefix + id }
 func SocketPath(id string) string { return "/run/" + prefix + id + ".sock" }
 
-// Serve runs only the bounded, aggregate Motor IPC. Systemd owns the Unix
+// Serve runs only the bounded Motor IPC. Systemd owns the Unix
 // listener; this process never opens a TCP listener or initializes integrations.
 func Serve(ctx context.Context, id string) error {
 	if !ValidID(id) || os.Geteuid() == 0 || os.Getenv("STATE_DIRECTORY") != StatePath(id) {
@@ -47,7 +47,7 @@ func Serve(ctx context.Context, id string) error {
 		return errors.New("worker database unavailable")
 	}
 	defer st.Close()
-	handler, err := NewHandler(id, key, st.Stats)
+	handler, err := NewStoreHandler(id, key, st)
 	if err != nil {
 		return err
 	}

@@ -16,6 +16,7 @@
 <script src="/saas/inbox.js" defer></script>
 <script src="/saas/assistant.js" defer></script>
 <script src="/saas/app.js" defer></script>
+<script src="/saas/isolated.js" defer></script>
 </head>
 <body>
 <header class="top"><a class="brand" href="/saas/"><img src="/saas/icon-192.png" alt="" width="35" height="35"><span class="brand-word">Dropshipper<small>SaaS</small></span></a><div class="top-actions"><button id="theme-toggle" type="button" class="quiet" aria-label="Cambiar tema" aria-pressed="false">Oscuro</button><div class="account" id="account" hidden><span id="user-name"></span><button id="logout" type="button" class="quiet">Cerrar sesión</button></div></div></header>
@@ -48,7 +49,17 @@
 <div id="no-business" class="card empty" hidden><h1>Crea tu primer negocio</h1><p>Elige un nombre y si ofreces productos, servicios o ambos.</p><button id="first-business" class="primary" type="button">Crear negocio</button></div>
 <div id="workspace-content" hidden>
 <div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1></div></div>
-<section id="motor-overview" class="card motor-overview" aria-label="Motor del negocio" hidden><p id="motor-overview-status" role="status"></p><dl id="motor-overview-counts"></dl><a id="motor-panel-link" class="login-link" hidden>Abrir Motor de pruebas</a><button id="motor-real-open" type="button" class="primary" hidden>Abrir Motor real</button><button id="motor-overview-refresh" type="button" class="small" hidden>Actualizar estado</button></section>
+<section id="motor-overview" class="card motor-overview" aria-label="Motor del negocio" hidden><p id="motor-overview-status" role="status"></p><dl id="motor-overview-counts"></dl><a id="motor-panel-link" class="login-link" hidden>Abrir Motor de pruebas</a><button id="motor-real-open" type="button" class="primary" hidden>Abrir Motor real</button><button id="motor-isolated-open" type="button" class="primary" hidden>Abrir Motor aislado</button><button id="motor-overview-refresh" type="button" class="small" hidden>Actualizar estado</button></section>
+<section id="motor-isolated-panel" class="card isolated-panel" aria-labelledby="isolated-title" hidden>
+<div class="module-heading"><div><h2 id="isolated-title" tabindex="-1">Motor aislado</h2><p class="isolated-note">Productos y conversaciones de este negocio. Las conexiones y el envío aún no están habilitados aquí.</p></div><button type="button" id="isolated-close" class="quiet">Volver</button></div>
+<nav class="isolated-nav" aria-label="Registros del Motor"><button type="button" id="isolated-products" aria-current="page">Productos</button><button type="button" id="isolated-chats">Conversaciones</button><button type="button" id="isolated-reload" class="quiet">Actualizar</button></nav>
+<label class="isolated-filter" id="isolated-archived-label" hidden><input type="checkbox" id="isolated-archived"> Archivadas</label>
+<p id="isolated-status" role="status" class="isolated-note"></p>
+<div id="isolated-data" aria-label="Registros"></div>
+<div class="pagination" id="isolated-pagination" aria-label="Páginas de registros" hidden><button id="isolated-prev" class="quiet" type="button">Anterior</button><span id="isolated-page"></span><button id="isolated-next" class="quiet" type="button">Siguiente</button></div>
+<div id="isolated-detail" class="isolated-detail" hidden><div class="module-heading"><h3 id="isolated-contact"></h3><button type="button" id="isolated-detail-close" class="quiet">Cerrar chat</button></div><p class="isolated-note" id="isolated-message-status" role="status"></p><div id="isolated-messages" aria-label="Mensajes"></div><button type="button" id="isolated-older" class="quiet" hidden>Mensajes anteriores</button></div>
+</section>
+<div id="saas-modules">
 <nav class="module-nav" aria-label="Módulos del negocio">
 <button type="button" data-module="catalog" aria-current="page">Catálogo</button>
 <button type="button" data-module="customers">Clientes</button>
@@ -198,6 +209,7 @@
 <p id="assistant-readonly" hidden>Solo los propietarios de este negocio pueden modificar el asistente.</p>
 <div class="actions"><button type="submit" class="primary" id="assistant-save" hidden>Guardar configuración</button></div>
 </form>
+</div>
 </div>
 </div>
 </div>
