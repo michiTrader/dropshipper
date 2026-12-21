@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"github.com/michiTrader/dropshipper/motor/internal/settings"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,5 +82,55 @@ func TestCloudPanelRequiresAuthenticatedHTTPS(t *testing.T) {
 	empty.srv.Handler().ServeHTTP(w, r)
 	if w.Code != 503 {
 		t.Fatalf("empty cloud token did not fail closed: %d", w.Code)
+	}
+}
+
+func TestCloudPanelUsesFixedPublicAddressWithoutNgrok(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	e := newEnv(t, token)
+	// Old local config must not override the trusted cloud address.
+	if err := e.set.Update(context.Background(), func(st *settings.Settings) error {
+		st.General.PublicURL = "https://old.example.test"
+		st.Ngrok.Token = "old-private-token"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.CloudPanelOrigin = "https://cloud.example.test"
+	e.srv.Hub.CloudOrigin = e.srv.CloudPanelOrigin
+	e.h = e.srv.Handler()
+	req := func(method, path, body string) resp {
+		r := httptest.NewRequest(method, "http://cloud.example.test"+path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		return resp{w.Code, w.Body.String()}
+	}
+	cfg := req("GET", "/api/ajustes", "").json(t)
+	general := cfg["general"].(map[string]any)
+	if general["url_publica"] != e.srv.CloudPanelOrigin || general["webhook_fuente"] != "nube" || general["webhook_url"] != e.srv.CloudPanelOrigin+"/webhook/whatsapp" ||
+		cfg["wompi"].(map[string]any)["events_url"] != e.srv.CloudPanelOrigin+"/webhook/wompi" {
+		t.Fatal("incorrect cloud webhook address")
+	}
+	if cfg["ngrok"].(map[string]any)["token"].(map[string]any)["configurada"] != false {
+		t.Fatal("local tunnel exposed")
+	}
+	status := req("GET", "/api/estado", "").json(t)
+	if status["modo_nube"] != true || status["url_publica"] != e.srv.CloudPanelOrigin ||
+		status["whatsapp"].(map[string]any)["webhook_fuente"] != "nube" {
+		t.Fatal("incorrect cloud status")
+	}
+	if req("PUT", "/api/ajustes/ngrok", `{"token":"new-token","activo":true}`).Code != 409 ||
+		req("POST", "/api/ngrok/reintentar", "").Code != 409 {
+		t.Fatal("cloud tunnel can be activated")
+	}
+	if req("PUT", "/api/ajustes/general", `{"url_publica":"https://other.example.test"}`).Code == 200 {
+		t.Fatal("cloud origin override accepted")
+	}
+	if e.set.Get().Ngrok.Token != "old-private-token" || e.set.Get().General.PublicURL != "https://old.example.test" {
+		t.Fatal("local data modified")
 	}
 }

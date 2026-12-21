@@ -30,6 +30,9 @@ type connectStep struct {
 // webhookBase is the address Meta must be able to reach right now: the live
 // tunnel first, then the saved public URL.
 func (s *Server) webhookBase(r *http.Request, st settings.Settings) (base, fuente string) {
+	if s.CloudPanelOrigin != "" {
+		return s.CloudPanelOrigin, "nube"
+	}
 	if u := strings.TrimRight(s.Hub.Tunnel.URL(), "/"); u != "" {
 		return u, "tunel"
 	}
@@ -115,8 +118,11 @@ func (s *Server) connectWhatsApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := handshake(ctx, hookURL, cfg.VerifyToken, "motor-conectar"); err != nil {
-		fail("Dirección pública", hookURL+": "+err.Error(),
-			"El túnel tiene que estar encendido y apuntar al Motor (puerto 8080).")
+		advice := "El túnel tiene que estar encendido y apuntar al Motor (puerto 8080)."
+		if fuente == "nube" {
+			advice = "Verifica que la dirección HTTPS y la ruta del webhook lleguen al servidor."
+		}
+		fail("Dirección pública", hookURL+": "+err.Error(), advice)
 		return
 	}
 	add("Dirección pública", true, hookURL+" ("+fuente+")", "")

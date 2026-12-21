@@ -91,7 +91,17 @@ func origin(r *http.Request) string {
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.Settings.Get().PublicWith(s.Hub.Tunnel.URL(), origin(r)))
+	st := s.Settings.Get()
+	if s.CloudPanelOrigin != "" {
+		// Keep the old local settings on disk, but show the actual cloud URL.
+		st.General.PublicURL = s.CloudPanelOrigin
+		st.Ngrok = settings.Ngrok{}
+		v := st.Public(s.CloudPanelOrigin)
+		v.General.WebhookSource = "nube"
+		writeJSON(w, 200, v)
+		return
+	}
+	writeJSON(w, 200, st.PublicWith(s.Hub.Tunnel.URL(), origin(r)))
 }
 
 // keep returns old when the browser sent an empty secret (= "do not change").
@@ -144,6 +154,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 	var newToken string
 	if s.update(w, r, func(st *settings.Settings) error {
 		if in.PublicURL != nil {
+			if s.CloudPanelOrigin != "" && strings.TrimRight(strings.TrimSpace(*in.PublicURL), "/") != s.CloudPanelOrigin {
+				return errors.New("la dirección HTTPS de la nube se configura en el servidor")
+			}
 			st.General.PublicURL = *in.PublicURL
 		}
 		switch {
@@ -647,13 +660,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	wompi := s.Hub.Wompi() != nil
 	pagoListo := n.Pagos.Metodo == "wompi" && wompi ||
 		n.Pagos.Metodo == "manual" && (n.Pagos.Manual.LlaveBreB != "" || n.Pagos.Manual.NumeroCuenta != "")
-	base, source := s.Hub.PublicBase()
-	if base == "" {
-		base = origin(r)
+	base, source := s.webhookBase(r, st)
+	publicURL := st.General.PublicURL
+	if s.CloudPanelOrigin != "" {
+		publicURL = s.CloudPanelOrigin
 	}
 	writeJSON(w, 200, map[string]any{
 		"tienda":              n.NombreTienda,
 		"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
+		"modo_nube":           s.CloudPanelOrigin != "",
 		"modo_manual_nube":    s.Engine != nil && s.Engine.ManualOnly,
 		"persona":             n.Persona,
 		"ia": map[string]any{
@@ -677,7 +692,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"aviso_dueno":    n.Notificar.WhatsAppDueno != "",
 		"requiere_token": st.General.AdminToken != "",
 		"acceso_local":   s.CloudPanelOrigin == "" && isLocal(r),
-		"url_publica":    st.General.PublicURL,
+		"url_publica":    publicURL,
 		"tunel":          s.Hub.Tunnel.Info(),
 		"iniciado":       s.Started,
 		"version":        Version,

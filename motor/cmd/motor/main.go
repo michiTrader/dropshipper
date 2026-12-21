@@ -134,6 +134,7 @@ func serve(dir string, lg *log.Logger) error {
 	}
 
 	h := hub.New()
+	h.CloudOrigin = cloudOrigin
 	h.Manager = a.set
 	mediaDir := filepath.Join(cfg.DataDir, "media")
 	// WhatsApp Web (linked phone). It stays idle until that channel is selected.

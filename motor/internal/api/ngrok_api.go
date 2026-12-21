@@ -28,6 +28,10 @@ type ngrokIn struct {
 // empty token means "keep the saved one"; pasting a token turns the tunnel on
 // unless "activo" says otherwise.
 func (s *Server) putNgrok(w http.ResponseWriter, r *http.Request) {
+	if s.CloudPanelOrigin != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "la nube ya dispone de una dirección HTTPS; no necesita túnel"})
+		return
+	}
 	var in ngrokIn
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
@@ -65,6 +69,10 @@ func (s *Server) delNgrok(w http.ResponseWriter, r *http.Request) {
 
 // ngrokRetry reconnects, e.g. after closing the ngrok that held the address.
 func (s *Server) ngrokRetry(w http.ResponseWriter, r *http.Request) {
+	if s.CloudPanelOrigin != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "la nube ya dispone de una dirección HTTPS; no necesita túnel"})
+		return
+	}
 	s.Hub.Tunnel.Restart()
 	writeJSON(w, 200, map[string]any{"ok": true, "tunel": s.Hub.Tunnel.Info()})
 }

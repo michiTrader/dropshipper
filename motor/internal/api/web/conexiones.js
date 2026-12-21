@@ -33,10 +33,12 @@ async function renderConexiones() {
   CN.cfg = cfg; CN.est = est; S.status = est;
   window.panelAssistant?.refresh();
   const root = $('#conexiones');
+  stopNgPoll();
+  const nube = est.modo_nube === true;
   root.innerHTML = `
     <div class="view-head"><div><h2>Conexiones</h2><div class="sub">Todo lo que el Motor necesita para vender. Cada bloque tiene su botón de prueba.</div></div></div>
-    <div id="cnIA"></div><div id="cnDropi" style="margin-top:16px"></div><div id="cnWA" style="margin-top:16px"></div><div id="cnNgrok" style="margin-top:16px"></div><div id="cnPay" style="margin-top:16px"></div><div id="cnSec" style="margin-top:16px"></div>`;
-  drawIA(); drawDropi(); drawWhatsApp(); drawNgrok(); drawPagos(); drawSeguridad(); drawAsistencia();
+    <div id="cnIA"></div><div id="cnDropi" style="margin-top:16px"></div><div id="cnWA" style="margin-top:16px"></div>${nube ? '' : '<div id="cnNgrok" style="margin-top:16px"></div>'}<div id="cnPay" style="margin-top:16px"></div><div id="cnSec" style="margin-top:16px"></div>`;
+  drawIA(); drawDropi(); drawWhatsApp(); if (!nube) drawNgrok(); drawPagos(); drawSeguridad(); drawAsistencia();
   refreshBadges();
 }
 
@@ -470,7 +472,8 @@ function connectStepsHTML(r) {
 // Dirección del webhook según de dónde salga: túnel de ngrok, dirección pública guardada o solo este equipo.
 function waHookHTML(w, g) {
   const src = g.webhook_fuente;
-  const hint = src === 'tunel' ? `<small class="muted">Es la dirección de tu túnel de ngrok: Meta sí puede llegar a ella.</small>`
+  const hint = src === 'nube' ? '<small class="muted">Dirección HTTPS del servidor.</small>'
+    : src === 'tunel' ? `<small class="muted">Es la dirección de tu túnel de ngrok: Meta sí puede llegar a ella.</small>`
     : src === 'publica' ? `<small class="muted">Es la dirección pública que guardaste en Seguridad y acceso.</small>`
     : notice('warn', '<b>Esta dirección solo existe en tu computador</b> y Meta no puede llegar a ella. Activa el túnel de ngrok en el bloque de abajo (pegas tu token y listo) y aquí aparecerá la dirección pública correcta.');
   return `${copyRow(w.webhook_url)}${hint}`;
@@ -666,16 +669,16 @@ function drawSeguridad() {
     ${g.token.configurada
       ? notice('ok', `El panel está protegido con un token (${esc(g.token.mascara)}).`)
       : notice('warn', 'No hay token: el panel solo abre desde este mismo computador. Crea uno para entrar desde el celular o desde otro equipo, y antes de publicar el Motor en internet.')}
-    <form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
+    ${est.modo_nube ? `<div class="field"><span>Dirección HTTPS del servidor</span>${copyRow(g.url_publica)}</div>` : `<form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
       <div class="inline"><input name="url_publica" value="${esc(g.url_publica)}" placeholder="https://mi-motor.ejemplo.com"><button class="btn primary" type="submit">Guardar</button></div>
-      <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>
+      <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>`}
     <div class="row gap wrap" style="margin-top:6px">
       <button class="btn primary" id="tkGen">${ic('key', 14)} ${g.token.configurada ? 'Generar token nuevo' : 'Generar token de acceso'}</button>
       <button class="btn" id="tkSet">Definir mi propio token</button>
       ${g.token.configurada ? `<button class="btn danger" id="tkDel">Quitar token</button>` : ''}</div>
     <div id="tkResult"></div></div>`;
 
-  $('#urlForm').onsubmit = async (e) => {
+  if ($('#urlForm')) $('#urlForm').onsubmit = async (e) => {
     e.preventDefault();
     try { await put('/api/ajustes/general', { url_publica: formData(e.target).url_publica.trim() }); toast('Dirección guardada.'); renderConexiones(); } catch (err) { toast(err.message, true); }
   };
