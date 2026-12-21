@@ -4,6 +4,7 @@ package realworker
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/http"
@@ -166,5 +167,93 @@ func TestAuthenticatedUnixRequest(t *testing.T) {
 	}
 	if _, err = readOverview(context.Background(), "worker-A", strings.Repeat("cd", 32), dial); err == nil {
 		t.Fatal("accepted wrong worker key")
+	}
+}
+
+func TestCredentialACLCompatibility(t *testing.T) {
+	const uid uint32 = 61000
+	acl := make([]byte, 44)
+	binary.LittleEndian.PutUint32(acl, 2)
+	undefined := ^uint32(0)
+	for i, e := range []struct {
+		tag, perm uint16
+		id        uint32
+	}{
+		{1, 4, undefined}, {2, 4, uid}, {4, 0, undefined}, {16, 4, undefined}, {32, 0, undefined},
+	} {
+		b := acl[4+i*8:]
+		binary.LittleEndian.PutUint16(b, e.tag)
+		binary.LittleEndian.PutUint16(b[2:], e.perm)
+		binary.LittleEndian.PutUint32(b[4:], e.id)
+	}
+	if !credentialACLAllowsOnlyWorker(acl, uid) {
+		t.Fatal("systemd v254 ACL rejected")
+	}
+	if credentialACLAllowsOnlyWorker(acl, uid+1) {
+		t.Fatal("foreign UID accepted")
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+		value  byte
+	}{
+		{"wrong version", 0, 3}, {"group read", 22, 4}, {"other read", 38, 4},
+		{"owner write", 6, 6}, {"worker write", 14, 6}, {"mask write", 30, 6},
+		{"not named user", 12, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := append([]byte(nil), acl...)
+			bad[tc.offset] = tc.value
+			if credentialACLAllowsOnlyWorker(bad, uid) {
+				t.Fatal("unsafe ACL accepted")
+			}
+		})
+	}
+	if credentialACLAllowsOnlyWorker(append(append([]byte(nil), acl...), make([]byte, 8)...), uid) ||
+		credentialACLAllowsOnlyWorker(acl[:43], uid) {
+		t.Fatal("extra or truncated ACL accepted")
+	}
+}
+
+func TestCredentialFileRejectsUnsafeModesAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ipc.key")
+	key := strings.Repeat("ab", 32)
+	if err := os.WriteFile(path, []byte(key+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	uid := uint32(os.Geteuid())
+	if got, err := readCredentialFile(path, uid); err != nil || got != key {
+		t.Fatalf("older systemd credential rejected: %v", err)
+	}
+	for _, mode := range []os.FileMode{0444, 0440, 0600, 0640, 0404} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readCredentialFile(path, uid); err == nil {
+			t.Fatalf("unsafe mode %o accepted", mode)
+		}
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCredentialFile(path, uid+1); err == nil {
+		t.Fatal("foreign owner accepted")
+	}
+	symlink := filepath.Join(dir, "symlink")
+	if err := os.Symlink(path, symlink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCredentialFile(symlink, uid); err == nil {
+		t.Fatal("symlink accepted")
+	}
+	if err := os.Link(path, filepath.Join(dir, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCredentialFile(path, uid); err == nil {
+		t.Fatal("hardlink accepted")
 	}
 }
