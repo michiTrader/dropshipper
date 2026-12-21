@@ -47,6 +47,7 @@ type Server struct {
 	webhookToken     string
 	webLink          *saasweb.Service
 	pilot            *pilotLogin
+	legacy           *legacyBridge
 	testMotorReaders map[string]TestMotorReader
 	testPanelReaders map[string]TestPanelReader
 	autoTestOverview func(context.Context, string) (store.TestMotorOverview, error)
@@ -134,6 +135,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}", s.getWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}/motor/overview", s.testMotorOverview)
+	mux.HandleFunc("POST /api/workspaces/{id}/motor/open", s.openLegacy)
 	mux.HandleFunc("GET /saas/motor/{id}/{$}", s.testPanelPage)
 	mux.HandleFunc("GET /saas/motor/{id}/data", s.testPanelData)
 	mux.HandleFunc("GET /saas/motor/{id}/{asset}", s.testPanelAsset)
@@ -331,6 +333,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setCookie(w, sessionCookie, "", 0)
+	if s.legacy != nil {
+		clearLegacyCookie(w)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

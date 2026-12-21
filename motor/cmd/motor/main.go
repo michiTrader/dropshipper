@@ -30,6 +30,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/config"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
+	"github.com/michiTrader/dropshipper/motor/internal/pilotbridge"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
@@ -105,6 +106,15 @@ func serve(dir string, lg *log.Logger) error {
 	if err := api.ValidateCloudPanel(cloudOrigin, cfg.BindHost, a.set.AdminToken()); err != nil {
 		return err
 	}
+	bridgeKey := os.Getenv("DS_PRIVATE_BRIDGE_KEY")
+	if bridgeKey != "" {
+		if cloudOrigin == "" {
+			return errors.New("el enlace privado requiere Motor HTTPS")
+		}
+		if err := pilotbridge.ValidateKey(bridgeKey); err != nil {
+			return err
+		}
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, fmt.Sprint(cfg.Port)))
 	if err != nil {
 		return err
@@ -158,7 +168,7 @@ func serve(dir string, lg *log.Logger) error {
 	defer engine.Close()
 	srv := &api.Server{
 		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
-		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, Log: lg, Started: time.Now().UTC(),
+		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, PrivatePilotBridgeKey: bridgeKey, Log: lg, Started: time.Now().UTC(),
 	}
 	sv.AfterAutoApproval = srv.ShipAutoApproved
 

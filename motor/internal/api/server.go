@@ -23,6 +23,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
+	"github.com/michiTrader/dropshipper/motor/internal/pilotbridge"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
@@ -46,9 +47,10 @@ type Server struct {
 	Shipping *shipping.Service
 	MediaDir string
 	// CloudPanelOrigin enables strict, single-owner cloud access. Empty preserves desktop behavior.
-	CloudPanelOrigin string
-	Log              *log.Logger
-	Started          time.Time
+	CloudPanelOrigin      string
+	PrivatePilotBridgeKey string
+	Log                   *log.Logger
+	Started               time.Time
 
 	logins      mcpLogins // Dropi logins in progress
 	dropkiller  dropkillerConnection
@@ -69,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /dropi/callback", s.dropiCallback)
 	mux.HandleFunc("GET /dropkiller/callback", s.dropkillerCallback)
 	mux.HandleFunc("POST /api/acceso/sesion", s.panelLogin)
+	mux.HandleFunc("POST "+pilotbridge.Path, s.privatePilotLogin)
 	mux.HandleFunc("DELETE /api/acceso/sesion", s.panelLogout)
 
 	// Panel API (admin token).

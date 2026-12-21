@@ -45,6 +45,7 @@ function clearMotorOverview(){
   $('motor-overview-status').textContent='';
   $('motor-overview-counts').replaceChildren();
   visible('motor-panel-link',false);$('motor-panel-link').removeAttribute('href');
+  if($('motor-real-open'))visible('motor-real-open',false);
 }
 async function loadMotorOverview(w){
   const generation=motorOverviewGeneration, session=state.sessionGeneration;
@@ -59,7 +60,12 @@ async function loadMotorOverview(w){
     }
     if(!r.ok)return;
     const data=await r.json();
-    if(!current()||data.estado!=='prueba')return;
+    if(!current())return;
+    if(data.estado==='motor_real'&&$('motor-real-open')){
+      $('motor-overview-status').textContent='Motor real · Chats, productos y pedidos existentes';
+      visible('motor-real-open',true);visible('motor-overview',true);return;
+    }
+    if(data.estado!=='prueba')return;
     const fields=[['productos','Productos'],['contactos','Contactos'],['mensajes','Mensajes'],['pedidos','Pedidos']];
     if(!data.resumen||!fields.every(([key])=>Number.isSafeInteger(data.resumen[key])&&data.resumen[key]>=0))return;
     const list=$('motor-overview-counts');
@@ -173,4 +179,15 @@ applyTheme(dark);
 $('theme-toggle').addEventListener('click',()=>{
  dark=!dark;applyTheme(dark);
  try{localStorage.setItem('ds-saas-theme',dark?'dark':'light')}catch{}
+});
+
+// The server opens the actual single-owner Motor session; no token in JS or URL.
+$('motor-real-open')?.addEventListener('click',async()=>{
+  const w=state.active, generation=state.generation, session=state.sessionGeneration, button=$('motor-real-open');
+  if(!w||button.hidden)return;
+  button.disabled=true;
+  try {
+    await api('/api/workspaces/'+encodeURIComponent(w.id)+'/motor/open','POST');
+    if(state.generation===generation&&state.sessionGeneration===session&&state.active?.id===w.id)location.assign('/#chats');
+  }catch(e){flagError(e)}finally{button.disabled=false}
 });

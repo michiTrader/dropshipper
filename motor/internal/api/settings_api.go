@@ -649,8 +649,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		base = origin(r)
 	}
 	writeJSON(w, 200, map[string]any{
-		"tienda":  n.NombreTienda,
-		"persona": n.Persona,
+		"tienda":              n.NombreTienda,
+		"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
+		"persona":             n.Persona,
 		"ia": map[string]any{
 			"configurada": s.Hub.AI.Ready(), "proveedor": prov.Name, "modelo": prov.Model, "endpoint": prov.BaseURL,
 			"hay_proveedor": hasProv, "proveedores": provs,

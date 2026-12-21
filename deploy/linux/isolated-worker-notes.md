@@ -207,3 +207,32 @@ The upgrade script recognizes the exact previously generated drop-in,
 retains its selection without prompting again, adds the automatic option,
 and restores the earlier drop-in on a failed upgrade. It refuses custom
 drop-ins. A first installation still prompts for explicit test selection.
+
+## Existing real Motor: single-owner bridge
+
+The existing restored Motor at loopback:18080 can be assigned to exactly one
+workspace owned by the private pilot. This is different from a per-tenant
+Motor: it opens the original root panel, with its existing records and
+existing routes, through an independent Motor session. The SaaS verifies
+session, membership, configured workspace and Origin before calling a fixed
+local endpoint using a dedicated random shared key. It forwards only the
+Motor's Secure, HttpOnly, SameSite=Strict session cookie. No administrator
+token is copied into the SaaS service or browser JavaScript, no customer
+records are proxied, and no browser supplies a backend address or key.
+The Motor endpoint refuses unconfigured, non-loopback, forwarded, missing
+or incorrect-key requests. The existing native login is preserved.
+SaaS logout clears the Motor cookie in that browser; the original Motor's
+session validity and token rotation semantics are otherwise unchanged.
+
+`install-real-pilot-bridge.sh` selects an exact existing pilot-owned
+workspace by administrator-provided name, backs up both private data
+directories and binaries, installs a shared root-only environment file,
+disables synthetic workers in the account service, verifies both services,
+tests an authenticated read of the real Motor contacts endpoint without
+printing any data, and verifies public unauthenticated API restrictions.
+It leaves the Motor's external network restriction unchanged. On error it
+restores binaries and removes the new drop-ins; existing database contents
+are never overwritten by rollback. No real WhatsApp, AI, Dropi or payment
+connection is started by this deployment. Do not interpret this bridge as
+a general multi-tenant implementation; new real business workers need an
+independent OS identity, separate storage and authenticated routing.

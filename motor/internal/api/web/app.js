@@ -971,6 +971,7 @@ async function boot() {
   S.token = '';
   localStorage.removeItem('ds_token');
   S.status = await api('/api/estado');
+  $('#returnSaas')?.classList.toggle('hidden', S.status.enlace_saas_privado !== true);
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   connectEvents();

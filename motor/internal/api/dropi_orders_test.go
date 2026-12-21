@@ -105,6 +105,8 @@ func TestAutomaticApprovalHandoffAndShipmentStatus(t *testing.T) {
 			e := newEnv(t, "")
 			err := e.set.Update(t.Context(), func(st *settings.Settings) error {
 				st.Negocio.Autonomia.AutoAprobarPedidos = true
+				// This test exercises the configured 10-minute retract window, not the valid immediate mode.
+				st.Negocio.Autonomia.AutoEsperaMinutos = 10
 				st.Negocio.Autonomia.AutoSoloRiesgoBajo = true
 				st.Negocio.Dropi.Modo = "api"
 				st.Dropi.Token = "tok-dropi-pruebas"

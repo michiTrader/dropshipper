@@ -38,6 +38,10 @@ func (s *Server) testMotorOverview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if r.URL.RawQuery == "" && s.legacyFor(r.Context(), u.ID, r.PathValue("id")) {
+		sendJSON(w, 200, map[string]string{"estado": "motor_real"})
+		return
+	}
 	id, err := s.registry.TestMotorForMember(r.Context(), u.ID, r.PathValue("id"))
 	if errors.Is(err, tenancy.ErrNotFound) {
 		fail(w, 404, "negocio no encontrado")

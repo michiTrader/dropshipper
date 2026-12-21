@@ -68,6 +68,14 @@ func run() error {
 		}
 		defer closePreview()
 	}
+	if workspace, key := os.Getenv("SAAS_LEGACY_WORKSPACE"), os.Getenv("DS_PRIVATE_BRIDGE_KEY"); workspace != "" || key != "" {
+		if os.Getenv("SAAS_SYNTHETIC_WORKSPACES") != "" {
+			return errors.New("desactiva las vistas sintéticas antes de abrir el Motor real")
+		}
+		if err := service.ConfigurePrivateLegacyBridge(ctx, workspace, key); err != nil {
+			return err
+		}
+	}
 	// Optional pilot feature. Refuse incomplete configuration and never log secrets.
 	if encodedKey, version := os.Getenv("SAAS_WHATSAPP_KEY"), os.Getenv("SAAS_WHATSAPP_GRAPH_VERSION"); encodedKey != "" || version != "" {
 		key, e := base64.StdEncoding.Strict().DecodeString(encodedKey)
