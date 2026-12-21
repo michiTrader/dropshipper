@@ -92,8 +92,18 @@ func TestStateRejectsUnexpectedAndUnsafeFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "mode":
-				if err := os.WriteFile(file, []byte("legacy"), 0644); err != nil {
+				// The release installer runs with umask 077. WriteFile's
+				// creation mode is filtered by umask, so explicitly apply
+				// the insecure mode to exercise the actual rejection path.
+				if err := os.WriteFile(file, []byte("legacy"), 0600); err != nil {
 					t.Fatal(err)
+				}
+				if err := os.Chmod(file, 0644); err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(file)
+				if err != nil || info.Mode().Perm() != 0644 {
+					t.Fatalf("unsafe mode fixture not created: %v", err)
 				}
 			default:
 				other := filepath.Join(t.TempDir(), "foreign.db")
