@@ -146,12 +146,13 @@ async function api(path, opts = {}) {
       body: opts.body && !multipart && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
     });
   } catch (_) {
-    throw new ApiError('No se pudo contactar con el Motor. Verifica que siga encendido.');
+    const read = !opts.method || opts.method === 'GET';
+    throw new ApiError(read ? 'No se pudo contactar con el Motor. Comprueba tu conexión.' : 'No se pudo confirmar la operación. Revisa el estado antes de repetirla.');
   }
   let data = null;
   try { data = await res.json(); } catch (_) { /* cuerpo vacío */ }
   if (res.status === 401) {
-    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error);
+    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error, data && data.enlace_saas_privado === true);
     throw new ApiError((data && data.error) || 'Token inválido');
   }
   if (!res.ok) throw new ApiError((data && data.error) || ('Error ' + res.status));
@@ -195,7 +196,10 @@ async function busy(btn, fn) {
 }
 
 // ---------- acceso ----------
-function showLogin(mode, msg) {
+function showLogin(mode, msg, hasSaas = false) {
+  $('#startupError')?.classList.add('hidden');
+  if (es) { es.close(); es = null; }
+  $('#loginSaas')?.classList.toggle('hidden', !hasSaas);
   $('#app').classList.add('hidden');
   window.panelAssistant?.refresh();
   $('#login').classList.remove('hidden');
@@ -206,7 +210,7 @@ function showLogin(mode, msg) {
     help.innerHTML = 'Por seguridad, mientras no exista un token de acceso el panel solo se abre desde el mismo computador donde corre el Motor. Abre el panel desde ese computador (dirección http://localhost), entra a Conexiones → Seguridad y acceso, crea el token y úsalo aquí.';
   } else {
     row.classList.remove('hidden');
-    help.textContent = 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
+    help.textContent = hasSaas ? 'Inicia sesión desde Mis negocios o escribe el token de acceso del Motor.' : 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
   }
   $('#loginError').textContent = mode === 'invalido' ? (msg || '') : '';
   hydrateIcons($('#login'));
@@ -299,13 +303,23 @@ window.addEventListener('hashchange', go);
 // ---------- eventos en vivo ----------
 let es = null;
 // The live stream is an optimization, not the only way to catch up.
+// Mobile browsers suspend EventSource in the background. Catch up by reading
+// current state, not by replaying mutations or resetting the draft/composer.
+function catchUp() {
+  if (document.hidden || $('#app').classList.contains('hidden') || !navigator.onLine) return;
+  refreshShipment();
+  scheduleRefresh();
+  if (S.view === 'chats' && S.chatPhone) window.loadChatMessages().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
+window.addEventListener('online', catchUp);
 setInterval(() => {
-  if (S.view === 'chats' && S.chatPhone && !document.hidden) window.loadChatMessages().catch(() => {});
+  if (S.view === 'chats' && S.chatPhone && !document.hidden && navigator.onLine && !$('#app').classList.contains('hidden')) window.loadChatMessages().catch(() => {});
 }, 5000);
 function connectEvents() {
   if (es) es.close();
   es = new EventSource('/api/eventos' + (S.token ? '?token=' + encodeURIComponent(S.token) : ''));
-  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; refreshShipment(); if (S.view === 'chats') { loadContacts().catch(() => {}); window.loadChatMessages().catch(() => {}); } };
+  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; catchUp(); };
   es.onerror = () => { $('#liveDot').classList.remove('on'); $('#liveText').textContent = 'Sin conexión en vivo'; };
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (_) { /* ignorar */ } };
 }
@@ -1000,6 +1014,7 @@ async function boot() {
   S.status = await api('/api/estado');
   $('#returnSaas')?.classList.toggle('hidden', S.status.enlace_saas_privado !== true);
   $('#stripManual')?.classList.toggle('hidden', S.status.modo_manual_nube !== true);
+  $('#startupError')?.classList.add('hidden');
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   connectEvents();

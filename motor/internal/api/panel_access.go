@@ -102,6 +102,7 @@ func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":          "escribe el token de acceso. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.",
 			"requiere_token": true, "sin_token": token == "",
+			"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
 		})
 		return
 	}

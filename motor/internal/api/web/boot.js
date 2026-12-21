@@ -31,8 +31,28 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     setInterval(check, 3600 * 1000);
   }).catch(() => {});
 }
+let starting = false;
+async function startMotor() {
+  if (starting) return;
+  starting = true;
+  const retry = $('#startupRetry');
+  if (retry) retry.disabled = true;
+  try { await boot(); }
+  catch (err) {
+    if (!$('#login').classList.contains('hidden')) return;
+    if ($('#app').classList.contains('hidden')) $('#startupError')?.classList.remove('hidden');
+    else toast(err.message, true);
+  } finally {
+    starting = false;
+    if (retry) retry.disabled = false;
+  }
+}
 window.addEventListener('DOMContentLoaded', () => {
-  boot().catch((err) => { if (!$('#login').classList.contains('hidden')) return; toast(err.message, true); });
+  $('#startupRetry')?.addEventListener('click', startMotor);
+  window.addEventListener('online', () => {
+    if (!$('#startupError')?.classList.contains('hidden')) startMotor();
+  });
+  startMotor();
 });
 
 // Avisos del Motor: tonos originales, consentimiento por navegador/negocio.

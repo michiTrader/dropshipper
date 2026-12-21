@@ -19,6 +19,15 @@
 </head>
 <body>
 
+<!-- Conexión inicial: no dejar pantalla vacía si el celular pierde red. -->
+<div id="startupError" class="login hidden">
+  <div class="card login-card" role="status">
+    <div class="brand"><img class="logo" src="/icon.svg" alt=""><span>Dropshipper</span></div>
+    <h1>Conexión no disponible</h1>
+    <p class="muted small">Verifica tu conexión a internet y vuelve a intentar. Tus datos permanecen en el servidor.</p>
+    <button id="startupRetry" class="btn primary" type="button">Reintentar</button>
+  </div>
+</div>
 <!-- Acceso -->
 <div id="login" class="login hidden">
   <form id="loginForm" class="card login-card" autocomplete="off">
@@ -29,7 +38,8 @@
       <input id="tokenInput" name="panel_admin_access" type="password" placeholder="Token" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other">
     </label>
     <button class="btn primary" type="submit">Entrar</button>
-    <div id="loginError" class="error"></div>
+    <div id="loginError" class="error" role="status"></div>
+    <a id="loginSaas" class="btn hidden" href="/saas/">Entrar desde Mis negocios</a>
   </form>
 </div>
 
@@ -70,7 +80,7 @@
   </header>
   <div id="stripManual" class="strip info hidden" role="status"><div class="txt"><b>Modo manual asistido.</b> Revise y envíe cada mensaje; no se activan respuestas ni aprobaciones automáticas.</div></div>
   <div id="stripOffline" class="strip warn hidden" role="status"><i data-ic="alert"></i><div class="txt"><b>Sin conexión.</b> <span>Puedes leer lo que ya cargaste (copia anterior). Enviar mensajes, aprobar y guardar necesitan internet.</span></div></div>
-  <div id="stripUpdate" class="strip info hidden" role="status"><i data-ic="info"></i><div class="txt"><b>Hay una versión nueva.</b> <span id="stripUpdateText">Se instala cuando quieras; no pierdes nada de lo que escribes.</span></div><button class="btn small primary" id="stripUpdateBtn" type="button">Actualizar</button></div>
+  <div id="stripUpdate" class="strip info hidden" role="status"><i data-ic="info"></i><div class="txt"><b>Hay una versión nueva.</b> <span id="stripUpdateText">Se instala cuando quieras. Guarda los cambios antes de actualizar.</span></div><button class="btn small primary" id="stripUpdateBtn" type="button">Actualizar</button></div>
 
   <main id="main">
     <section id="view-inicio" class="view">

@@ -203,7 +203,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token inválido", "requiere_token": true})
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token inválido", "requiere_token": true, "enlace_saas_privado": s.PrivatePilotBridgeKey != ""})
 			return
 		}
 		next.ServeHTTP(w, r)

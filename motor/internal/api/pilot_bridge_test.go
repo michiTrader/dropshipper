@@ -57,3 +57,34 @@ func TestPrivatePilotBridgeLogin(t *testing.T) {
 		t.Fatal("disabled bridge accepted")
 	}
 }
+
+func TestPrivatePilotMobileLoginHint(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	e := newEnv(t, token)
+	e.srv.CloudPanelOrigin = "https://pilot.example.test"
+	for _, enabled := range []bool{false, true} {
+		e.srv.PrivatePilotBridgeKey = ""
+		if enabled {
+			e.srv.PrivatePilotBridgeKey = strings.Repeat("b", 64)
+		}
+		for _, path := range []string{"/api/acceso/sesion", "/api/estado"} {
+			method := "GET"
+			if path == "/api/acceso/sesion" {
+				method = "POST"
+			}
+			r := httptest.NewRequest(method, "http://pilot.example.test"+path, nil)
+			r.RemoteAddr = "127.0.0.1:1234"
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set("Origin", "https://pilot.example.test")
+			w := httptest.NewRecorder()
+			e.srv.Handler().ServeHTTP(w, r)
+			expected := `"enlace_saas_privado":false`
+			if enabled {
+				expected = `"enlace_saas_privado":true`
+			}
+			if w.Code != 401 || !strings.Contains(w.Body.String(), expected) || strings.Contains(w.Body.String(), token) || len(w.Result().Cookies()) != 0 {
+				t.Fatalf("mobile login hint: %d %s", w.Code, w.Body.String())
+			}
+		}
+	}
+}
