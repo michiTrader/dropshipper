@@ -65,15 +65,20 @@ async function loadMotorOverview(w){
       $('motor-overview-status').textContent='Motor real · Chats, productos y pedidos existentes';
       visible('motor-real-open',true);visible('motor-overview',true);return;
     }
-    if(data.estado!=='prueba')return;
-    const fields=[['productos','Productos'],['contactos','Contactos'],['mensajes','Mensajes'],['pedidos','Pedidos']];
+    if(data.estado==='motor_aislado_reservado'||data.estado==='motor_aislado_no_disponible'){
+      $('motor-overview-status').textContent=data.estado==='motor_aislado_reservado'?'Motor reservado · Pendiente de instalación':'Motor aislado no disponible';
+      visible('motor-overview',true);return;
+    }
+    const isolated=data.estado==='motor_aislado';
+    if(data.estado!=='prueba'&&!isolated)return;
+    const fields=isolated?[['chats_hoy','Chats hoy'],['por_aprobar','Por aprobar'],['borradores','Borradores'],['pedidos_mes','Pedidos del mes']]:[['productos','Productos'],['contactos','Contactos'],['mensajes','Mensajes'],['pedidos','Pedidos']];
     if(!data.resumen||!fields.every(([key])=>Number.isSafeInteger(data.resumen[key])&&data.resumen[key]>=0))return;
     const list=$('motor-overview-counts');
     for(const [key,label] of fields){
       const cell=node('div');cell.append(node('dt',label),node('dd',String(data.resumen[key])));list.append(cell)
     }
-    $('motor-overview-status').textContent='Motor de pruebas · Solo lectura';
-    if(data.panel_disponible===true){$('motor-panel-link').href='/saas/motor/'+encodeURIComponent(w.id)+'/';visible('motor-panel-link',true)}
+    $('motor-overview-status').textContent=isolated?'Motor aislado · Resumen de solo lectura':'Motor de pruebas · Solo lectura';
+    if(!isolated&&data.panel_disponible===true){$('motor-panel-link').href='/saas/motor/'+encodeURIComponent(w.id)+'/';visible('motor-panel-link',true)}
     visible('motor-overview',true);
   }catch(e){/* No configured worker or connectivity: do not expose stale data. */}
 }

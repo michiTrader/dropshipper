@@ -5,7 +5,7 @@
 //   (así no se interrumpe una tarea ni se pierden borradores).
 'use strict';
 
-const VERSION = 'v9';
+const VERSION = 'v10';
 const SHELL_CACHE = 'dropshipper-shell-' + VERSION;
 const SHELL = [
   '/', '/offline.html', '/manifest.webmanifest',

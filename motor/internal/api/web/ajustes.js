@@ -1,7 +1,7 @@
 // Dropshipper Motor · ajustes del negocio, la persona de la IA, la autonomía y los supuestos financieros.
 'use strict';
 
-const sw = (name, title, desc, on) => `<label class="switch"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><div><b>${title}</b><span>${desc}</span></div></label>`;
+const sw = (name, title, desc, on, disabled = false) => `<label class="switch"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><div><b>${title}</b><span>${desc}</span></div></label>`;
 const pctField = (name, label, frac, help) => `<label class="field"><span>${label}</span><div class="suffix"><input name="${name}" type="number" step="0.5" min="0" max="100" value="${Math.round((Number(frac) || 0) * 1000) / 10}"><em>%</em></div>${help ? `<small>${help}</small>` : ''}</label>`;
 
 // Preferences are enumerated on both the UI and server. Blank means inherit.
@@ -30,7 +30,8 @@ const personaSelect = (name, label, value, options, inherit = true) => `<label c
 const personaControls = (prefix, data, choices) => choices.map(([key,label,options]) => personaSelect(prefix + key, label, (data || {})[key], options)).join('');
 
 async function renderAjustes() {
-  const cfg = await api('/api/ajustes');
+  const [cfg, status] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
+  const manual = status.modo_manual_nube === true;
   const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {};
   $('#ajustes').innerHTML = `
     <div class="view-head"><div><h2>Ajustes</h2><div class="sub">Datos del negocio y reglas de funcionamiento. Los cambios se aplican al instante, sin reiniciar.</div></div></div>
@@ -50,8 +51,8 @@ async function renderAjustes() {
         <p class="small muted">Siempre debe reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona. Estas reglas no se pueden cambiar aquí.</p>
       </div>
 
-      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc">La IA conversa; tú decides cuándo se compromete dinero. Puedes darle permiso para aprobar sola los pedidos de bajo riesgo.</div></div></div>
-        ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', 'Si está apagado, cada pedido espera tu aprobación (recomendado al empezar).', a.auto_aprobar_pedidos)}
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc">${manual ? 'Modo manual asistido: revisas las respuestas y los pedidos antes de enviarlos.' : 'Configura las reglas de aprobación de pedidos.'}</div></div></div>
+        ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', manual ? 'Desactivado durante el piloto privado.' : 'Si está apagado, cada pedido espera tu aprobación.', !manual && a.auto_aprobar_pedidos, manual)}
         <div class="fgrid" style="margin-left:26px">
           <label class="field"><span>Valor máximo para aprobar sola (COP)</span><input name="auto_max_valor" type="text" inputmode="numeric" data-cop-field value="${groupedInteger(a.auto_max_valor || 0)}"></label>
           <label class="field"><span>Espera antes de aprobar (minutos)</span><input name="auto_espera_minutos" type="number" min="0" max="1440" required value="${a.auto_espera_minutos ?? 10}"><small>Tiempo para que el cliente pueda cancelar antes de que la IA apruebe el pedido. Con 0, la aprobación automática es inmediata.</small></label>
@@ -83,7 +84,7 @@ async function renderAjustes() {
 
       <div class="card" style="margin-top:16px"><div class="card-head"><div><h3>Seguimiento automático</h3></div></div>
         <div class="fgrid">
-          <label class="switch"><input name="seguimiento_activo" type="checkbox" ${c.seguimiento_activo ? 'checked' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>Envía un solo recordatorio por turno sin respuesta, en chats automáticos y dentro de las 24 horas.</span></div></label>
+          <label class="switch"><input name="seguimiento_activo" type="checkbox" ${!manual && c.seguimiento_activo ? 'checked' : ''} ${manual ? 'disabled' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>${manual ? 'Desactivado durante el piloto privado.' : 'Envía un recordatorio dentro de las 24 horas.'}</span></div></label>
           <label class="field"><span>Esperar (minutos)</span><input name="seguimiento_minutos" type="number" min="1" max="1439" required value="${c.seguimiento_minutos || 120}"><small>120 minutos equivalen a 2 horas.</small></label>
         </div></div>
 
@@ -114,10 +115,10 @@ async function renderAjustes() {
         estilo: Object.fromEntries(personaStyles.map(([key]) => [key, g['estilo_' + key] || ''])),
         situaciones: Object.fromEntries(personaSituations.map(([key]) => [key, g['situacion_' + key] || ''])),
       },
-      autonomia: { auto_aprobar_pedidos: ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
+      autonomia: { auto_aprobar_pedidos: !manual && ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
-      conversacion: { espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
+      conversacion: { espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
     };
     await busy(e.submitter, async () => {
       try { await put('/api/ajustes/negocio', body); toast('Ajustes guardados.'); refreshBadges(); } catch (err) { toast(err.message, true); }

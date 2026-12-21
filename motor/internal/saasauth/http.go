@@ -48,6 +48,7 @@ type Server struct {
 	webLink          *saasweb.Service
 	pilot            *pilotLogin
 	legacy           *legacyBridge
+	realMotorReaders map[string]RealMotorReader
 	testMotorReaders map[string]TestMotorReader
 	testPanelReaders map[string]TestPanelReader
 	autoTestOverview func(context.Context, string) (store.TestMotorOverview, error)

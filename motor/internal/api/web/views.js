@@ -52,6 +52,12 @@ async function showChat(phone) {
   try { data = await api('/api/contactos/' + encodeURIComponent(phone)); }
   catch (err) { if (request === chatOpenRequest && S.chatPhone === phone) pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
   if (request !== chatOpenRequest || S.chatPhone !== phone) return;
+  // A contact event may refresh this same pane while the owner is typing.
+  const samePane = $('#chatBody', pane)?.dataset.phone === phone;
+  const previousText = samePane ? $('#chatText', pane) : null;
+  const draftText = previousText?.value || '';
+  const restoreFocus = previousText && document.activeElement === previousText;
+  const selection = restoreFocus ? [previousText.selectionStart, previousText.selectionEnd] : null;
   const c = data.contacto;
   const manual = S.status?.modo_manual_nube === true && !c.simulated;
   const open = data.pedidos.find((o) => ['borrador', 'esperando_pago', 'por_aprobar'].includes(o.status)) || data.pedidos[0];
@@ -123,6 +129,8 @@ async function showChat(phone) {
     } catch (err) { toast(err.message, true); }
   };
   const ta = $('#chatText');
+  ta.value = draftText;
+  if (selection) { ta.focus({preventScroll:true}); ta.setSelectionRange(...selection); }
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chatForm').requestSubmit(); } });
   $('#chatForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -130,7 +138,11 @@ async function showChat(phone) {
     if (!text) return;
     ta.value = '';
     try { await post(`/api/contactos/${encodeURIComponent(phone)}/enviar`, { text }); if (!c.ai_paused) showChat(phone); else loadChatMessages(); }
-    catch (err) { toast(err.message, true); ta.value = text; }
+    catch (err) {
+      toast(err.message, true);
+      const current = $('#chatText');
+      if (S.chatPhone === phone && $('#chatBody')?.dataset.phone === phone && current && !current.value) current.value = text;
+    }
   };
   const cutoff = data.contexto_desde || 0;
   S.chatLastId = cutoff;

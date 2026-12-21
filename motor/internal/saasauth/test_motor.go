@@ -55,6 +55,9 @@ func (s *Server) testMotorOverview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "no se admiten parámetros")
 		return
 	}
+	if s.realMotorOverview(w, r, u.ID) {
+		return
+	}
 	if id == "" {
 		sendJSON(w, 200, map[string]string{"estado": "sin_asignar"})
 		return
