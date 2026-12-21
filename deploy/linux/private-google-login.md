@@ -17,10 +17,10 @@ by email is performed.
    actual public origin configured on the VPS. Google may require an approved
    domain or an alternative public origin; do not weaken verification or change
    the existing service origin without checking the reverse proxy.
-2. On the VPS, run sudo bash deploy/linux/configure-private-google.sh.
+2. On the VPS, from the verified release checkout, run bash deploy/linux/prepare-google-release.sh as the normal administrator account. This tests and builds the authorization binary, then performs a single sudo invocation. If the compatible binary is already installed, sudo bash deploy/linux/configure-private-google.sh is sufficient.
    Enter the Gmail address, client ID and client secret directly in the terminal.
    The script saves a root-only backup, preserves existing credentials and
-   settings, restarts only the SaaS authorization service, checks the new mode
+   settings, backs up the stopped SaaS registry and previous binary for the combined update, restarts only the SaaS authorization service, checks the new mode through the public HTTPS route
    and rolls back on startup failure. Do not share secrets in chat or commit them.
 3. Open /saas/ in the regular browser (not an embedded webview), select
    "Continuar con Google", and open the same existing business. Test another

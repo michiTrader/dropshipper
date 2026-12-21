@@ -1,41 +1,64 @@
 #!/usr/bin/env bash
-# Run AFTER installing the release with private Google login.
+# Configure Google on an installed compatible release, or install only the new auth binary.
+# The original Motor remains active throughout.
 set -euo pipefail
 set +x
 umask 077
-if [[ "$(id -u)" != 0 || ! -t 0 || ! -t 1 || $# -gt 1 || ( $# == 1 && "$1" != --google-only ) ]]; then
-  echo "Uso: sudo bash $0 [--google-only]" >&2
-  exit 1
+if [[ "$(id -u)" != 0 || ! -t 0 || ! -t 1 ]]; then
+  echo "Ejecuta en una terminal privada de administrador." >&2; exit 1
 fi
+mode=""
+new_binary=""
+case "$#" in
+  0) ;;
+  1) [[ "$1" == --google-only ]] || exit 1; mode=--google-only ;;
+  2) [[ "$1" == --install-binary && -f "$2" && -x "$2" && ! -L "$2" ]] || exit 1
+     new_binary=$(realpath "$2") ;;
+  *) echo "Uso: sudo bash $0 [--google-only | --install-binary binario]" >&2; exit 1 ;;
+esac
 envfile=/etc/dropshipper/auth.env
 unit=dropshipper-auth
+app=/opt/dropshipper-auth/saas-auth
+data=/var/lib/dropshipper-auth
 [[ -f "$envfile" && ! -L "$envfile" && "$(stat -c '%u:%a:%h' "$envfile")" == 0:600:1 ]] || {
   echo "auth.env debe ser un archivo privado regular, propiedad de root (0600)." >&2; exit 1
 }
 systemctl is-active --quiet "$unit"
+[[ -z "$new_binary" || ( -f "$app" && ! -L "$app" && -x "$app" && -d "$data" ) ]]
 exec 9>/run/dropshipper-batched-release.lock
 flock -n 9
 backup=$(mktemp -d /root/dropshipper-google.XXXXXX)
 install -m600 "$envfile" "$backup/auth.env"
 tmp=$(mktemp /etc/dropshipper/.auth-google.XXXXXX)
 changed=0
+binary_changed=0
+stopped=0
 success=0
 cleanup() {
   rc=$?
   trap - EXIT
   rm -f "$tmp"
-  if (( changed && !success )); then
-    install -m600 "$backup/auth.env" "$tmp"
-    mv -f "$tmp" "$envfile"
-    systemctl restart "$unit" || :
-    echo "Configuración anterior restaurada. Respaldo privado: $backup" >&2
+  if (( !success && (changed || stopped || binary_changed) )); then
+    set +e
+    systemctl stop "$unit"
+    if (( binary_changed )); then
+      install -o root -g root -m0755 "$backup/saas-auth" "$app" || echo "No se pudo restaurar el binario." >&2
+    fi
+    if (( changed )); then
+      install -m600 "$backup/auth.env" "$tmp" && mv -f "$tmp" "$envfile" || echo "No se pudo restaurar auth.env." >&2
+    fi
+    if systemctl start "$unit"; then
+      echo "Se intentó recuperar el acceso anterior. Respaldo privado: $backup" >&2
+    else
+      echo "No se pudo iniciar el acceso anterior. Respaldo privado: $backup" >&2
+    fi
   fi
   exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-origin=$(python3 - "$envfile" "$tmp" "${1:-}" <<'PY'
+origin=$(python3 - "$envfile" "$tmp" "$mode" <<'PY'
 import getpass, pathlib, re, sys, warnings
 from urllib.parse import urlsplit
 source, target, mode = sys.argv[1:]
@@ -82,17 +105,35 @@ print(origin)
 PY
 )
 host=${origin#https://}
+# Back up the stopped registry for a consistent SQLite copy, including WAL.
+# The legacy Motor and its database are never stopped or modified.
+if [[ -n "$new_binary" ]]; then
+  cp -a "$app" "$backup/saas-auth"
+  stopped=1
+  systemctl stop "$unit"
+  cp -a "$data" "$backup/auth-data"
+  binary_changed=1
+  install -o root -g root -m0755 "$new_binary" "$app"
+fi
 changed=1
 mv -f "$tmp" "$envfile"
 systemctl restart "$unit"
 expected=google_pilot
-if [[ "${1:-}" == --google-only ]]; then expected=google; fi
+if [[ "$mode" == --google-only ]]; then expected=google; fi
 for i in {1..25}; do
   result=$(curl -fsS --max-time 2 -H "Host: $host" -H 'X-Forwarded-Proto: https' http://127.0.0.1:18081/auth/method 2>/dev/null || :)
-  if [[ "$result" == *"\"metodo\":\"$expected\""* ]] && systemctl is-active --quiet "$unit"; then success=1; break; fi
+  if [[ "$result" == *"\"metodo\":\"$expected\""* ]] && systemctl is-active --quiet "$unit"; then break; fi
   sleep 2
 done
-(( success )) || { echo "El acceso Google no arrancó. Se restaurará el modo anterior." >&2; exit 1; }
+[[ "$result" == *"\"metodo\":\"$expected\""* ]] && systemctl is-active --quiet "$unit" || {
+  echo "El acceso Google no arrancó. Se restaurará el modo anterior." >&2; exit 1
+}
+# Verify the same public endpoint through HTTPS and that private data stays protected.
+public=$(curl -fsS --max-time 15 "$origin/auth/method")
+[[ "$public" == *"\"metodo\":\"$expected\""* ]]
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$origin/auth/session")" == 401 ]]
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$origin/saas/")" == 200 ]]
+success=1
 echo "Configuración privada habilitada. Abre $origin/saas/ y prueba Google."
 echo "Respaldo privado: $backup"
 echo "El resultado solo confirma el arranque. Comprueba el inicio de sesión real en dos dispositivos."
