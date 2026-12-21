@@ -62,7 +62,7 @@ func run() error {
 			os.Getenv("SAAS_WHATSAPP_APP_SECRET") != "" || os.Getenv("SAAS_WHATSAPP_VERIFY_TOKEN") != "" {
 			return errors.New("la vista sintética requiere un piloto privado sin integraciones externas")
 		}
-		closePreview, e := configurePreview(ctx, service, raw)
+		closePreview, e := configurePreview(ctx, service, raw, os.Getenv("SAAS_SYNTHETIC_AUTO") == "1")
 		if e != nil {
 			return e
 		}

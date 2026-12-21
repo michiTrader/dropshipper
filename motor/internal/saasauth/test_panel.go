@@ -56,7 +56,7 @@ func (s *Server) testPanelAccess(w http.ResponseWriter, r *http.Request) (tenanc
 		fail(w, 400, "no se admiten parámetros")
 		return empty, nil, false
 	}
-	reader := s.testPanelReaders[id]
+	reader := s.testPanelReader(id)
 	if id == "" || reader == nil {
 		fail(w, 404, "panel de prueba no disponible")
 		return empty, nil, false

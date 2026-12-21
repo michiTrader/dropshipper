@@ -13,10 +13,24 @@ data=/var/lib/dropshipper-auth
 app=/opt/dropshipper-auth
 dropdir=/etc/systemd/system/dropshipper-auth.service.d
 dropin=$dropdir/90-synthetic-preview.conf
-[[ -f "$data/registry.db" && -x "$app/saas-auth" && ! -e "$dropin" && ! -L "$dropin" ]]
+[[ -f "$data/registry.db" && -x "$app/saas-auth" && ! -L "$dropin" ]]
 systemctl is-active --quiet "$service"
 # No tokens or customer details printed. Only existing businesses owned by
 # the private pilot are offered. The operator explicitly chooses their indexes.
+if [[ -e "$dropin" ]]; then
+  # Reuse only the exact previously generated configuration, never source it.
+  ids="$(python3 - "$dropin" <<'PY'
+import pathlib,re,sys
+p=pathlib.Path(sys.argv[1])
+text=p.read_text()
+pattern=r'\[Service\]\nEnvironment="SAAS_SYNTHETIC_WORKSPACES=([A-Za-z0-9_-]{43}(?:,[A-Za-z0-9_-]{43}){0,7})"\n(?:Environment="SAAS_SYNTHETIC_AUTO=1"\n)?IPAddressDeny=any\nIPAddressAllow=localhost\nInaccessiblePaths=-/var/lib/dropshipper-staging -/opt/dropshipper-staging\n'
+m=re.fullmatch(pattern,text)
+if not m:
+    raise SystemExit("Configuración previa personalizada; no se sobrescribirá.")
+print(m.group(1))
+PY
+)"
+else
 ids="$(python3 - "$data/registry.db" <<'PY'
 import re, sqlite3, sys
 with sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True) as c:
@@ -45,7 +59,9 @@ if any(not re.fullmatch(r"[A-Za-z0-9_-]{43}",x) for x in ids):
 print(",".join(ids))
 PY
 )"
+fi
 backup=$(mktemp -d /root/dropshipper-auth-preview.XXXXXX)
+if [[ -e "$dropin" ]]; then cp -a "$dropin" "$backup/preview.conf"; fi
 cp -a "$app/saas-auth" "$backup/saas-auth"
 if [[ -e "$app/test-motor-worker" ]]; then cp -a "$app/test-motor-worker" "$backup/test-motor-worker"; fi
 stopped=0 saved=0 changed=0
@@ -57,7 +73,9 @@ rollback() {
     echo "Error: restaurando servicio SaaS anterior." >&2
     systemctl stop "$service"
     if (( changed == 1 )); then
-      rm -f "$dropin"
+      if [[ -e "$backup/preview.conf" ]]; then
+        cp -a "$backup/preview.conf" "$dropin"
+      else rm -f "$dropin"; fi
       cp -a "$backup/saas-auth" "$app/saas-auth"
       if [[ -e "$backup/test-motor-worker" ]]; then
         cp -a "$backup/test-motor-worker" "$app/test-motor-worker"
@@ -85,6 +103,7 @@ install -d -m 0755 "$dropdir"
 cat > "$dropin" <<CONF
 [Service]
 Environment="SAAS_SYNTHETIC_WORKSPACES=$ids"
+Environment="SAAS_SYNTHETIC_AUTO=1"
 IPAddressDeny=any
 IPAddressAllow=localhost
 InaccessiblePaths=-/var/lib/dropshipper-staging -/opt/dropshipper-staging
@@ -103,5 +122,5 @@ test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$origin/api/estad
 systemctl is-active dropshipper-staging
 trap - EXIT
 echo "Vista sintética instalada. Inicia sesión de nuevo en $origin/saas/"
-echo "Selecciona el negocio de pruebas y abre Motor de pruebas."
+echo "Selecciona el negocio de pruebas o crea uno nuevo desde la interfaz."
 echo "Respaldo privado: $backup"

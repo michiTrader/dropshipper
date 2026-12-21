@@ -1,6 +1,7 @@
 package saasauth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/michiTrader/dropshipper/motor/internal/saascloud"
 	"github.com/michiTrader/dropshipper/motor/internal/saasweb"
+	"github.com/michiTrader/dropshipper/motor/internal/store"
 	"github.com/michiTrader/dropshipper/motor/internal/tenancy"
 )
 
@@ -47,6 +49,8 @@ type Server struct {
 	pilot            *pilotLogin
 	testMotorReaders map[string]TestMotorReader
 	testPanelReaders map[string]TestPanelReader
+	autoTestOverview func(context.Context, string) (store.TestMotorOverview, error)
+	autoTestPanel    func(context.Context, string) (store.TestMotorPanel, error)
 }
 
 func ValidateOrigin(origin string) error {
@@ -359,7 +363,15 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "datos de negocio inválidos")
 		return
 	}
-	workspace, err := s.registry.CreateWorkspace(r.Context(), u.ID, in.Name, in.Type, in.Currency)
+	create := s.registry.CreateWorkspace
+	if s.autoTestOverview != nil {
+		create = s.registry.CreatePilotWorkspaceWithTestMotor
+	}
+	workspace, err := create(r.Context(), u.ID, in.Name, in.Type, in.Currency)
+	if errors.Is(err, tenancy.ErrTestMotorCapacity) {
+		fail(w, 409, "El piloto permite hasta ocho Motores de pruebas.")
+		return
+	}
 	if err != nil {
 		fail(w, 400, "no se pudo crear el negocio")
 		return

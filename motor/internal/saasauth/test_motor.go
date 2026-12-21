@@ -55,7 +55,7 @@ func (s *Server) testMotorOverview(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, 200, map[string]string{"estado": "sin_asignar"})
 		return
 	}
-	read := s.testMotorReaders[id]
+	read := s.testMotorReader(id)
 	if read == nil {
 		fail(w, 503, "instancia de prueba no disponible")
 		return
@@ -71,5 +71,26 @@ func (s *Server) testMotorOverview(w http.ResponseWriter, r *http.Request) {
 		State          string                  `json:"estado"`
 		Overview       store.TestMotorOverview `json:"resumen"`
 		PanelAvailable bool                    `json:"panel_disponible"`
-	}{"prueba", overview, s.testPanelReaders[id] != nil})
+	}{"prueba", overview, s.testPanelReader(id) != nil})
+}
+
+// After membership and reservation resolution, a private-pilot automatic
+// reader can dispatch a trusted reservation, without mutable reader maps.
+func (s *Server) testMotorReader(id string) TestMotorReader {
+	if id == "" {
+		return nil
+	}
+	if s.autoTestOverview != nil {
+		return func(ctx context.Context) (store.TestMotorOverview, error) { return s.autoTestOverview(ctx, id) }
+	}
+	return s.testMotorReaders[id]
+}
+func (s *Server) testPanelReader(id string) TestPanelReader {
+	if id == "" {
+		return nil
+	}
+	if s.autoTestPanel != nil {
+		return func(ctx context.Context) (store.TestMotorPanel, error) { return s.autoTestPanel(ctx, id) }
+	}
+	return s.testPanelReaders[id]
 }

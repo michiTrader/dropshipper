@@ -182,6 +182,19 @@ func (r *Registry) ResolveGoogleIdentity(ctx context.Context, subject, email, di
 }
 
 func (r *Registry) CreateWorkspace(ctx context.Context, userID, name, kind, currency string) (Workspace, error) {
+	return r.createWorkspace(ctx, userID, name, kind, currency, false)
+}
+
+// CreatePilotWorkspaceWithTestMotor atomically reserves a synthetic worker
+// only for the private pilot owner. The limit is enforced within the same
+// serialized SQLite transaction as workspace creation.
+func (r *Registry) CreatePilotWorkspaceWithTestMotor(ctx context.Context, userID, name, kind, currency string) (Workspace, error) {
+	return r.createWorkspace(ctx, userID, name, kind, currency, true)
+}
+
+var ErrTestMotorCapacity = errors.New("límite de ocho instancias de prueba")
+
+func (r *Registry) createWorkspace(ctx context.Context, userID, name, kind, currency string, testMotor bool) (Workspace, error) {
 	name = strings.TrimSpace(name)
 	currency = strings.ToUpper(strings.TrimSpace(currency))
 	if currency == "" {
@@ -201,12 +214,37 @@ func (r *Registry) CreateWorkspace(ctx context.Context, userID, name, kind, curr
 		return Workspace{}, err
 	}
 	defer tx.Rollback()
+	if testMotor {
+		var pilot int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM saas_pilot_owner WHERE singleton=1 AND user_id=?", userID).Scan(&pilot); err != nil {
+			return Workspace{}, err
+		}
+		if pilot != 1 {
+			return Workspace{}, ErrNotFound
+		}
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM saas_test_motor_bindings b JOIN memberships m ON m.workspace_id=b.workspace_id WHERE m.user_id=? AND m.role='owner'", userID).Scan(&count); err != nil {
+			return Workspace{}, err
+		}
+		if count >= 8 {
+			return Workspace{}, ErrTestMotorCapacity
+		}
+	}
 	now := time.Now().Unix()
 	if _, err := tx.ExecContext(ctx, "INSERT INTO workspaces VALUES (?, ?, ?, ?, ?)", id, name, kind, currency, now); err != nil {
 		return Workspace{}, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO memberships VALUES (?, ?, 'owner', ?)", id, userID, now); err != nil {
 		return Workspace{}, err
+	}
+	if testMotor {
+		worker, e := randomSecret()
+		if e != nil {
+			return Workspace{}, e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO saas_test_motor_bindings (workspace_id,worker_id,created_at) VALUES (?,?,?)", id, worker, now); e != nil {
+			return Workspace{}, e
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Workspace{}, err

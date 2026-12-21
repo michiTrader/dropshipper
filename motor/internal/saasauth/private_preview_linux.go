@@ -37,3 +37,15 @@ func (s *Server) ConfigurePrivatePilotPreview(ctx context.Context, supervisor *m
 	}
 	return s.ConfigureTestMotorSupervisor(supervisor, ids)
 }
+
+// EnablePrivatePilotAutoPreview opts in to automatic synthetic reservations
+// on new business creation. Existing unreserved businesses stay unreserved.
+// Only the private pilot can use this mode; no external connections are made.
+func (s *Server) EnablePrivatePilotAutoPreview(supervisor *motorpreview.Supervisor) error {
+	if s.pilot == nil || supervisor == nil {
+		return errors.New("modo automático requiere piloto privado")
+	}
+	s.autoTestOverview = supervisor.Read
+	s.autoTestPanel = supervisor.ReadPanel
+	return nil
+}

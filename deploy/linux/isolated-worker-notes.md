@@ -190,3 +190,20 @@ do not test the lazy worker IPC.
 This is a trusted-code private pilot, not a tenant security boundary: workers
 still share the SaaS process UID. No live integrations, writes, customer data
 or production multi-tenant workers are authorized by this opt-in.
+
+## Automatic private-pilot provisioning
+
+When the administrator additionally opts in with `SAAS_SYNTHETIC_AUTO=1`,
+new businesses created in the private pilot receive a unique synthetic
+worker reservation in the same SQLite transaction as their workspace and
+owner membership. Capacity is limited to eight reservations; the ninth
+creation is rejected without creating an incomplete business. Previously
+reserved pilot businesses remain discoverable after restart; existing
+unreserved businesses and the legacy Motor are not changed. The worker is
+still read-only, in-memory, and lazily started, under the same service UID.
+No real data or integrations are enabled.
+
+The upgrade script recognizes the exact previously generated drop-in,
+retains its selection without prompting again, adds the automatic option,
+and restores the earlier drop-in on a failed upgrade. It refuses custom
+drop-ins. A first installation still prompts for explicit test selection.
