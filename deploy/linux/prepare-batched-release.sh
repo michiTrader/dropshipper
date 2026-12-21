@@ -8,6 +8,14 @@ mode=${1:---build}
   echo "Uso: bash $0 [--build | --install https://dominio | --install-team https://dominio]" >&2; exit 1;
 }
 if (( EUID == 0 )); then echo "Ejecuta como usuario normal, no con sudo." >&2; exit 1; fi
+# Fail before compiling if a release support file was omitted from the checkout.
+if [[ "$mode" != --build ]]; then
+  for dependency in install-batched-release.sh check-isolated-workers.sh dropshipper-real-worker@.service dropshipper-real-worker@.socket; do
+    [[ -f "$root/deploy/linux/$dependency" && -r "$root/deploy/linux/$dependency" ]] || {
+      echo "Falta un archivo del instalador: $dependency. No se modificó el servidor." >&2; exit 1
+    }
+  done
+fi
 command -v go >/dev/null
 cd "$root/motor"
 out=$(mktemp -d "$root/.batched-release.XXXXXX")
