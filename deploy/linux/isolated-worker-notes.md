@@ -130,3 +130,38 @@ The original panel has absolute API and media paths; it must not be blindly
 reverse proxied under a dynamic workspace. Production needs an authenticated
 IPC boundary between separate identities, scoped legacy routes and asset
 handling, external-side-effect guards, recovery and capacity verification.
+
+## Scoped read-only original-style panel
+
+The synthetic worker now exposes a second fixed typed endpoint for a bounded
+snapshot of products, simulated contacts, recent messages, and simulated
+orders. The store reads one transaction; phone numbers are not returned,
+contacts use snapshot-local numeric references, and raw product JSON, payment
+fields, media paths, and real contact rows are not returned. The worker returns
+only typed JSON. The supervisor checks the expected worker ID as before and
+does not forward arbitrary routes.
+
+The SaaS selector exposes an "Abrir Motor de pruebas" action only when the
+trusted supervisor has registered a panel reader. The page is scoped to
+/saas/motor/{workspace}/, with membership checked for the page, assets, fonts
+and data. It uses the original Motor's CSS, logo and font assets with relative
+paths under the workspace and a separate read-only renderer. There is no
+root-level legacy JS, token storage, service worker, or writable API under the
+scope. The browser clears content on page hide and rechecks the session on
+return. The four original-style views are Inicio, Productos, Conversaciones,
+and Pedidos. This is not the full operational legacy panel; no integrations,
+messages, order actions, payment or external services are enabled.
+
+The original Motor's static asset embed now excludes Go sources; its existing
+root routes and assets are otherwise unchanged. The synthetic panel is not
+registered by the production command, and it is not deployed. Tests cover
+membership on every asset, denied unknown routes and methods, scoped queries,
+two separate DB fixtures, DOM selection and escaping, and existing panel
+regressions. The target Unix socket integration test now also exercises
+snapshot routing to the supervised processes and recovery.
+
+Run as a normal user from motor; no systemd changes:
+```sh
+go test ./internal/store ./internal/saasauth ./internal/api -run 'TestSyntheticPanelSnapshot|TestScopedMotorPanel|TestCloudPanel|TestPanelServesWithoutEmojiShell' -count=1 -v
+DS_REQUIRE_UNIX_SOCKET=1 go test ./internal/saasauth -run '^TestManagedMotorRecovery$' -count=1 -v
+```

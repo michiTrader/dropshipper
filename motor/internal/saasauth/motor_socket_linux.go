@@ -38,11 +38,16 @@ func (s *Server) ConfigureTestMotorSupervisor(supervisor *motorpreview.Superviso
 		return errors.New("supervisor de prueba inválido")
 	}
 	readers := make(map[string]TestMotorReader, len(ids))
+	panels := make(map[string]TestPanelReader, len(ids))
 	for _, id := range ids {
 		if _, exists := readers[id]; exists {
 			return errors.New("instancia de prueba repetida")
 		}
 		readers[id] = func(ctx context.Context) (store.TestMotorOverview, error) { return supervisor.Read(ctx, id) }
+		panels[id] = func(ctx context.Context) (store.TestMotorPanel, error) { return supervisor.ReadPanel(ctx, id) }
 	}
-	return s.ConfigureTestMotorReaders(readers)
+	if err := s.ConfigureTestMotorReaders(readers); err != nil {
+		return err
+	}
+	return s.ConfigureTestPanelReaders(panels)
 }

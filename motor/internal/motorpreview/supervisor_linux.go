@@ -72,17 +72,36 @@ func NewPersistentSupervisor(executable, stateRoot string) (*Supervisor, error) 
 // Read starts the worker on demand and retrieves its typed overview. Failed
 // workers are removed and may be started again after a one-second backoff.
 func (s *Supervisor) Read(ctx context.Context, id string) (store.TestMotorOverview, error) {
-	var zero store.TestMotorOverview
+	var value store.TestMotorOverview
+	err := s.withWorker(ctx, id, func(socket string) error {
+		var e error
+		value, e = Read(ctx, socket, id)
+		return e
+	})
+	return value, err
+}
+
+func (s *Supervisor) ReadPanel(ctx context.Context, id string) (store.TestMotorPanel, error) {
+	var value store.TestMotorPanel
+	err := s.withWorker(ctx, id, func(socket string) error {
+		var e error
+		value, e = ReadPanel(ctx, socket, id)
+		return e
+	})
+	return value, err
+}
+
+func (s *Supervisor) withWorker(ctx context.Context, id string, read func(string) error) error {
 	if !reservedWorkerID.MatchString(id) {
-		return zero, errors.New("invalid reserved worker identity")
+		return errors.New("invalid reserved worker identity")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return zero, errors.New("supervisor closed")
+		return errors.New("supervisor closed")
 	}
 	if err := ctx.Err(); err != nil {
-		return zero, err
+		return err
 	}
 	for key, when := range s.retryAfter {
 		if time.Now().After(when) {
@@ -101,31 +120,31 @@ func (s *Supervisor) Read(ctx context.Context, id string) (store.TestMotorOvervi
 	}
 	if w == nil {
 		if len(s.workers) >= 8 || len(s.retryAfter) >= 32 {
-			return zero, errors.New("test supervisor capacity reached")
+			return errors.New("test supervisor capacity reached")
 		}
 		if time.Now().Before(s.retryAfter[id]) {
-			return zero, errors.New("worker restart backoff")
+			return errors.New("worker restart backoff")
 		}
 		var err error
 		w, err = s.start(ctx, id)
 		if err != nil {
 			s.retryAfter[id] = time.Now().Add(time.Second)
-			return zero, err
+			return err
 		}
 		s.workers[id] = w
 	}
-	value, err := Read(ctx, w.socket, id)
+	err := read(w.socket)
 	if err != nil {
 		if ctx.Err() != nil {
-			return zero, ctx.Err()
+			return ctx.Err()
 		}
 		stopWorker(w)
 		delete(s.workers, id)
 		s.retryAfter[id] = time.Now().Add(time.Second)
-		return zero, err
+		return err
 	}
 	delete(s.retryAfter, id)
-	return value, nil
+	return nil
 }
 
 func (s *Supervisor) start(ctx context.Context, id string) (*supervisedWorker, error) {

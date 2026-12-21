@@ -27,6 +27,7 @@ func main() {
 		log.Fatal("unexpected arguments")
 	}
 	var read func(context.Context) (store.TestMotorOverview, error)
+	var panel func(context.Context) (store.TestMotorPanel, error)
 	if *root == "" {
 		st, err := store.OpenPath(":memory:")
 		if err != nil {
@@ -34,6 +35,7 @@ func main() {
 		}
 		defer st.Close()
 		read = st.ReadTestMotorOverview
+		panel = st.ReadTestMotorPanel
 	} else {
 		state, err := motorpreview.OpenSyntheticState(*root, *id)
 		if err != nil {
@@ -41,8 +43,9 @@ func main() {
 		}
 		defer state.Close()
 		read = state.Store.ReadTestMotorOverview
+		panel = state.Store.ReadTestMotorPanel
 	}
-	worker, err := motorpreview.Start(*id, read)
+	worker, err := motorpreview.StartWithPanel(*id, read, panel)
 	if err != nil {
 		log.Fatal(err)
 	}

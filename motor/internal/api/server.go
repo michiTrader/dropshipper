@@ -5,12 +5,10 @@ package api
 import (
 	"context"
 	"crypto/subtle"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -21,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	webassets "github.com/michiTrader/dropshipper/motor/internal/api/web"
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
@@ -34,9 +33,6 @@ import (
 
 // Version is the Motor version shown in the panel.
 const Version = "0.2.0"
-
-//go:embed web
-var webFS embed.FS
 
 // Server holds everything the handlers need.
 type Server struct {
@@ -125,8 +121,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/media/", s.auth(api))
 
 	// Static panel.
-	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("/", noCache(http.FileServerFS(sub)))
+	mux.Handle("/", noCache(http.FileServerFS(webassets.FS)))
 	if s.CloudPanelOrigin == "" {
 		return logRequests(s.Log, mux)
 	}

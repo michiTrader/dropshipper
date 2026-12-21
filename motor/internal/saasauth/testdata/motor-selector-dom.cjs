@@ -51,7 +51,25 @@ async function main(){
     hold=true;heldStatus=401;switchTo('Beta');await until(()=>released!==null,'held stale 401');
     switchTo('Alfa');await until(()=>counts()[1]===1,'Alfa before stale 401');released();released=null;await pause();assert(!el('app').hidden);assert.deepEqual(counts(),[0,1,1,0]);
     switchTo('Beta');await until(()=>counts()[1]===3,'Beta counts');assert.deepEqual(counts(),[0,3,3,0]);
-    const before=overviewRequests;switchTo('Sin instancia');assert(el('motor-overview').hidden);assert.deepEqual(counts(),[]);
+    // Open the selected scoped panel using real assets and the real API.
+    assert(!el('motor-panel-link').hidden);
+    const panelURL=new URL(el('motor-panel-link').href);
+    assert(panelURL.pathname.endsWith('/'+el('business-select').value+'/'));
+    const panelDOM=new JSDOM(await(await request(panelURL.pathname)).text(),{url:panelURL.href,runScripts:'dangerously',pretendToBeVisual:true});
+    try{
+      const pw=panelDOM.window,pd=pw.document,pe=id=>pd.getElementById(id);
+      pw.fetch=(path,options)=>{const u=new URL(path,panelURL);assert.equal(u.pathname,panelURL.pathname+'data');return request(u.pathname,options)};
+      const script=pd.createElement('script');script.textContent=await(await request(panelURL.pathname+'panel.js')).text();pd.body.append(script);
+      await until(()=>pe('preview-business').textContent==='Beta','scoped original panel');
+      assert.equal(pe('preview-contacts').querySelectorAll('button').length,3);
+      assert(pe('preview-messages').textContent.includes('Beta <img'));
+      assert.equal(pe('preview-messages').querySelector('img'),null);
+      assert(!pe('preview-messages').textContent.includes('Alfa'));
+      pw.dispatchEvent(new pw.Event('pagehide'));
+      assert.equal(pe('preview-messages').textContent,'');
+      assert.equal(pe('preview-contacts').textContent,'');
+    }finally{panelDOM.window.close()}
+    const before=overviewRequests;switchTo('Sin instancia');assert(el('motor-overview').hidden);assert(el('motor-panel-link').hidden);assert.deepEqual(counts(),[]);
     await until(()=>overviewRequests>before,'unassigned response');await pause();assert(el('motor-overview').hidden);
     switchTo('No disponible');await until(()=>el('motor-overview-status').textContent.includes('no disponible'),'worker unavailable');assert.deepEqual(counts(),[]);
     hold=true;switchTo('Beta');await until(()=>released!==null,'held reply before logout');

@@ -29,6 +29,7 @@ func TestMotorSelectorDOM(t *testing.T) {
 		t.Fatal(err)
 	}
 	readers := map[string]TestMotorReader{}
+	panels := map[string]TestPanelReader{}
 	for _, fixture := range []struct {
 		name     string
 		count    int64
@@ -60,11 +61,12 @@ func TestMotorSelectorDOM(t *testing.T) {
 			if _, e = st.EnsureContact(ctx, phone, "Contacto sintetico", true); e != nil {
 				t.Fatal(e)
 			}
-			if _, e = st.AddMessage(ctx, store.Message{Phone: phone, Direction: store.DirIn, Sender: store.SenderCustomer, Kind: "text", Body: "Dato sintetico"}); e != nil {
+			if _, e = st.AddMessage(ctx, store.Message{Phone: phone, Direction: store.DirIn, Sender: store.SenderCustomer, Kind: "text", Body: fixture.name + " <img src=x onerror=alert(1)>"}); e != nil {
 				t.Fatal(e)
 			}
 		}
 		readers[id] = func(ctx context.Context) (store.TestMotorOverview, error) { return st.ReadTestMotorOverview(ctx) }
+		panels[id] = st.ReadTestMotorPanel
 	}
 	secret, err := reg.IssueSession(ctx, u.ID, time.Hour)
 	if err != nil {
@@ -79,6 +81,9 @@ func TestMotorSelectorDOM(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = s.ConfigureTestMotorReaders(readers); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ConfigureTestPanelReaders(panels); err != nil {
 		t.Fatal(err)
 	}
 	handler = s.Handler()

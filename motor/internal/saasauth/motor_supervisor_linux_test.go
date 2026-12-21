@@ -136,6 +136,16 @@ func TestManagedMotorRecovery(t *testing.T) {
 			t.Fatalf("status %d want %d: %s", out.Code, code, out.Body)
 		}
 		if code == 200 {
+			panelRequest := httptest.NewRequest("GET", origin+"/saas/motor/"+w.ID+"/data", nil)
+			panelRequest.AddCookie(&http.Cookie{Name: sessionCookie, Value: secret})
+			panelResponse := httptest.NewRecorder()
+			h.ServeHTTP(panelResponse, panelRequest)
+			var snap struct {
+				Panel store.TestMotorPanel `json:"panel"`
+			}
+			if panelResponse.Code != 200 || json.Unmarshal(panelResponse.Body.Bytes(), &snap) != nil || int64(len(snap.Panel.Contacts)) != count || int64(len(snap.Panel.Messages)) != count {
+				t.Fatalf("wrong panel snapshot: %s", panelResponse.Body)
+			}
 			var v struct {
 				Summary store.TestMotorOverview `json:"resumen"`
 			}

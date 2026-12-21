@@ -46,6 +46,7 @@ type Server struct {
 	webLink          *saasweb.Service
 	pilot            *pilotLogin
 	testMotorReaders map[string]TestMotorReader
+	testPanelReaders map[string]TestPanelReader
 }
 
 func ValidateOrigin(origin string) error {
@@ -129,6 +130,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}", s.getWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}/motor/overview", s.testMotorOverview)
+	mux.HandleFunc("GET /saas/motor/{id}/{$}", s.testPanelPage)
+	mux.HandleFunc("GET /saas/motor/{id}/data", s.testPanelData)
+	mux.HandleFunc("GET /saas/motor/{id}/{asset}", s.testPanelAsset)
+	mux.HandleFunc("GET /saas/motor/{id}/fonts/{font}", s.testPanelAsset)
 	mux.HandleFunc("GET /api/workspaces/{id}/catalog", s.listCatalog)
 	mux.HandleFunc("POST /api/workspaces/{id}/catalog", s.saveCatalog)
 	mux.HandleFunc("GET /api/workspaces/{id}/catalog/{item}", s.getCatalog)

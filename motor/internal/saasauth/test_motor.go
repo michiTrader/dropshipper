@@ -69,7 +69,8 @@ func (s *Server) testMotorOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendJSON(w, 200, struct {
-		State    string                  `json:"estado"`
-		Overview store.TestMotorOverview `json:"resumen"`
-	}{"prueba", overview})
+		State          string                  `json:"estado"`
+		Overview       store.TestMotorOverview `json:"resumen"`
+		PanelAvailable bool                    `json:"panel_disponible"`
+	}{"prueba", overview, s.testPanelReaders[id] != nil})
 }

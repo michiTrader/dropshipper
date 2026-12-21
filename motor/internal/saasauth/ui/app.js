@@ -44,6 +44,7 @@ function clearMotorOverview(){
   visible('motor-overview',false);
   $('motor-overview-status').textContent='';
   $('motor-overview-counts').replaceChildren();
+  visible('motor-panel-link',false);$('motor-panel-link').removeAttribute('href');
 }
 async function loadMotorOverview(w){
   const generation=motorOverviewGeneration, session=state.sessionGeneration;
@@ -66,6 +67,7 @@ async function loadMotorOverview(w){
       const cell=node('div');cell.append(node('dt',label),node('dd',String(data.resumen[key])));list.append(cell)
     }
     $('motor-overview-status').textContent='Motor de pruebas · Solo lectura';
+    if(data.panel_disponible===true){$('motor-panel-link').href='/saas/motor/'+encodeURIComponent(w.id)+'/';visible('motor-panel-link',true)}
     visible('motor-overview',true);
   }catch(e){/* No configured worker or connectivity: do not expose stale data. */}
 }

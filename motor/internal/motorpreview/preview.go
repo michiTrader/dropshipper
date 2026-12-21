@@ -23,6 +23,7 @@ import (
 )
 
 const endpoint = "/test-motor/overview"
+const panelEndpoint = "/test-motor/panel"
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
@@ -40,6 +41,10 @@ type Worker struct {
 }
 
 func Start(id string, reader func(context.Context) (store.TestMotorOverview, error)) (*Worker, error) {
+	return StartWithPanel(id, reader, nil)
+}
+
+func StartWithPanel(id string, reader func(context.Context) (store.TestMotorOverview, error), panel func(context.Context) (store.TestMotorPanel, error)) (*Worker, error) {
 	if !validID.MatchString(id) || reader == nil {
 		return nil, errors.New("invalid worker identity or reader")
 	}
@@ -61,8 +66,19 @@ func Start(id string, reader func(context.Context) (store.TestMotorOverview, err
 		return fail(err)
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.Host != "local" || r.URL.Path != endpoint || r.URL.RawQuery != "" || r.ContentLength != 0 {
+		if r.Method != http.MethodGet || r.Host != "local" || (r.URL.Path != endpoint && (r.URL.Path != panelEndpoint || panel == nil)) || r.URL.RawQuery != "" || r.ContentLength != 0 {
 			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == panelEndpoint {
+			value, e := panel(r.Context())
+			if e != nil || !validPanel(value) {
+				http.Error(w, "panel unavailable", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(panelResponse{Worker: id, Panel: value})
 			return
 		}
 		value, e := reader(r.Context())
@@ -93,38 +109,45 @@ func (w *Worker) Close() error {
 // Read contacts exactly the fixed overview endpoint over a private Unix socket.
 // The identity is a routing check, not cryptographic process authentication.
 func Read(ctx context.Context, socket, expectedID string) (store.TestMotorOverview, error) {
-	var zero store.TestMotorOverview
+	raw, err := readRaw(ctx, socket, expectedID, endpoint, 4096)
+	if err != nil {
+		return store.TestMotorOverview{}, err
+	}
+	return decodeOverview(raw, expectedID)
+}
+
+func readRaw(ctx context.Context, socket, expectedID, route string, max int64) ([]byte, error) {
 	if !validID.MatchString(expectedID) || !filepath.IsAbs(socket) || len(socket) > 107 || filepath.Base(socket) != "worker.sock" {
-		return zero, errors.New("invalid socket or worker identity")
+		return nil, errors.New("invalid socket or worker identity")
 	}
 	if err := checkPrivate(filepath.Dir(socket), true); err != nil {
-		return zero, err
+		return nil, err
 	}
 	if err := checkPrivate(socket, false); err != nil {
-		return zero, err
+		return nil, err
 	}
 	tr := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local"+endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://local"+route, nil)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return zero, fmt.Errorf("overview status %d", res.StatusCode)
+		return nil, fmt.Errorf("overview status %d", res.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-	if err != nil || len(raw) > 4096 {
-		return zero, errors.New("invalid overview response size")
+	raw, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	if err != nil || int64(len(raw)) > max {
+		return nil, errors.New("invalid overview response size")
 	}
-	return decodeOverview(raw, expectedID)
+	return raw, nil
 }
 
 func validOverview(v store.TestMotorOverview) bool {
