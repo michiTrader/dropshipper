@@ -13,7 +13,7 @@ async function api(path,method='GET',body){
   if(!r.ok){let m;try{m=(await r.json()).error}catch{}throw Object.assign(new Error(m||'No se pudo completar la operación.'),{status:r.status})}
   return r.status===204?null:r.json();
 }
-function signedOut(){$('pilot-login').reset();resetOperations();visible('workspace-content',false);state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
+function signedOut(){clearMotorOverview();$('pilot-login').reset();resetOperations();visible('workspace-content',false);state.sessionGeneration++;state.generation++;state.workspaces=[];state.active=null;state.items=[];state.editing=null;state.offset=0;$('business-list').replaceChildren();$('business-select').replaceChildren();$('catalog-list').replaceChildren();$('user-name').textContent='';$('business-name').textContent='';$('context').textContent='';$('page-count').textContent='';$('page-number').textContent='';$('business-form').reset();$('item-form').reset();visible('app',false);visible('account',false);visible('login',true);visible('item-editor',false);visible('business-form',false)}
 function path(w,item){return '/api/workspaces/'+encodeURIComponent(w.id)+'/catalog'+(item?'/'+encodeURIComponent(item):'')}
 function flagError(e){notice(e.message||'No se pudo completar la operación.',true)}
 async function loadWorkspaces(preferred){
@@ -23,18 +23,51 @@ async function loadWorkspaces(preferred){
   const select=$('business-select'),list=$('business-list');select.replaceChildren();list.replaceChildren();
   for(const w of ws){const option=node('option',w.nombre);option.value=w.id;select.append(option);
     const button=node('button',undefined,'business-choice');button.type='button';button.dataset.id=w.id;const info=node('span');info.append(node('strong',w.nombre),node('small',kinds[w.tipo]||w.tipo));button.append(info,node('span',w.moneda));button.addEventListener('click',()=>choose(w.id));list.append(button)}
-  if(!ws.length){state.active=null;state.generation++;resetOperations();visible('workspace-content',false);visible('catalog',false);visible('no-business',true);select.disabled=true;return}
+  if(!ws.length){clearMotorOverview();state.active=null;state.generation++;resetOperations();visible('workspace-content',false);visible('catalog',false);visible('no-business',true);select.disabled=true;return}
   select.disabled=false;choose(ws.some(w=>w.id===preferred)?preferred:ws[0].id);
 }
 function choose(id){
   const w=state.workspaces.find(w=>w.id===id);if(!w)return;
   if(!canLeaveOperations()){if(state.active)$('business-select').value=state.active.id;return}resetOperations();notice();
-  state.active=w;state.offset=0;state.items=[];state.generation++;closeEditor();
+  clearMotorOverview();state.active=w;state.offset=0;state.items=[];state.generation++;closeEditor();
   $('business-select').value=id;for(const b of $('business-list').children)b.setAttribute('aria-current',String(b.dataset.id===id));
   $('business-name').textContent=w.nombre;$('context').textContent=(kinds[w.tipo]||w.tipo)+' · '+w.moneda;
   visible('no-business',false);visible('workspace-content',true);setModule('catalog');visible('new-item',w.rol==='owner');
   $('catalog-list').replaceChildren(node('p','Cargando catálogo…','list-empty'));$('page-count').textContent='';$('page-number').textContent='';$('prev-page').disabled=true;$('next-page').disabled=true;
   loadCatalog().catch(e=>{if(state.active?.id===w.id&&operations.module==='catalog')flagError(e)});
+  loadMotorOverview(w);
+}
+// An optional, read-only test worker summary. Never show previous business data.
+let motorOverviewGeneration=0;
+function clearMotorOverview(){
+  motorOverviewGeneration++;
+  visible('motor-overview',false);
+  $('motor-overview-status').textContent='';
+  $('motor-overview-counts').replaceChildren();
+}
+async function loadMotorOverview(w){
+  const generation=motorOverviewGeneration, session=state.sessionGeneration;
+  const current=()=>generation===motorOverviewGeneration&&session===state.sessionGeneration&&state.active?.id===w.id;
+  try{
+    const r=await fetch('/api/workspaces/'+encodeURIComponent(w.id)+'/motor/overview',{method:'GET',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+    if(!current())return;
+    if(r.status===401){signedOut();return}
+    if(r.status===503){
+      $('motor-overview-status').textContent='Motor de pruebas no disponible.';
+      visible('motor-overview',true);return;
+    }
+    if(!r.ok)return;
+    const data=await r.json();
+    if(!current()||data.estado!=='prueba')return;
+    const fields=[['productos','Productos'],['contactos','Contactos'],['mensajes','Mensajes'],['pedidos','Pedidos']];
+    if(!data.resumen||!fields.every(([key])=>Number.isSafeInteger(data.resumen[key])&&data.resumen[key]>=0))return;
+    const list=$('motor-overview-counts');
+    for(const [key,label] of fields){
+      const cell=node('div');cell.append(node('dt',label),node('dd',String(data.resumen[key])));list.append(cell)
+    }
+    $('motor-overview-status').textContent='Motor de pruebas · Solo lectura';
+    visible('motor-overview',true);
+  }catch(e){/* No configured worker or connectivity: do not expose stale data. */}
 }
 async function loadCatalog(){
   const w=state.active;if(!w)return;

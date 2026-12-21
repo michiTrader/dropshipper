@@ -188,3 +188,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 :root[data-theme=dark] #whatsapp-list .pill.pending{background:#48371c;color:#ffd48a;border-color:#755728}
 :root[data-theme=dark] #whatsapp-list .pill.disabled{background:#242b35;color:#bcc4cf;border-color:#424a58}
 @media(max-width:600px){.top-actions{gap:6px}.top-actions .account{gap:6px}.top-actions .account span{display:none}.top-actions #logout{font-size:.8rem;min-height:40px;padding:7px 10px}}
+
+.motor-overview{margin:0 0 18px;padding:14px 18px}.motor-overview p{margin:0 0 10px;font-size:.88rem}.motor-overview dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin:0}.motor-overview dl:empty{display:none}.motor-overview dt{font-size:.82rem;color:var(--muted)}.motor-overview dd{font-weight:700;font-size:1.2rem;margin:2px 0 0}

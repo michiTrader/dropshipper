@@ -51,9 +51,43 @@ returns only four counts from a single SQLite read snapshot.
 The production command does not register readers or reserve workers. The
 test exercises two independent Motor database files, restart persistence,
 session revocation, cross-account isolation, switching within one account,
-and denial of caller-selected worker IDs. There is currently no host-to-worker
-transport, live process registry, browser selector integration, or full
-legacy panel routing. Keep the existing Motor and nginx configuration intact.
-A later transport must authenticate worker identity and preserve the private
-network namespace; do not use arbitrary reverse proxies or loosen isolation
-to make this endpoint reachable.
+and denial of caller-selected worker IDs. At that milestone there was no host-to-worker transport or selector integration. Keep the existing Motor and nginx configuration intact.
+
+## Synthetic local transport and selector
+
+Linux-only `internal/motorpreview` uses a private temporary directory (0700)
+and Unix socket (0600) owned by the same OS user. The only accepted request
+is a fixed read-only overview. The client checks ownership, file type, mode,
+worker identity, HTTP status, response size and complete nonnegative typed
+counts. No redirects, arbitrary routes, external connections or real data.
+
+`ConfigureTestMotorSockets` is a trusted pre-start adapter. It rejects
+duplicate configured socket paths and gives each registry reservation its own
+read callback; the browser never supplies a path or worker ID. Misconfigured
+identities return unavailable instead of another workspace's result. The
+standalone `test-motor-worker` command accepts only a synthetic identity and
+uses a fresh in-memory DB. It does not start the legacy Motor.
+
+The existing SaaS selector requests the overview of each selected workspace
+and displays it only if a test reader is assigned. It clears the previous
+summary immediately on switching and logout, and ignores late responses,
+including a stale 401. The browser integration test uses real temporary
+registry and Motor DBs; the separate-process integration test exercises the
+same authorized route across two Unix sockets.
+
+The Unix socket mechanism is deliberately same-UID test transport, not
+production-grade tenant isolation or process authentication. A malicious
+process sharing the UID could impersonate another worker. Separate OS
+identities, authenticated IPC, process lifecycle management, a complete
+authorized panel and operational recovery still need verification. Do not
+loosen the isolation template, modify nginx, or attach a real business.
+
+To verify the isolated transport on a Linux host that supports Unix sockets,
+from the `motor` directory run the following as a normal user (no service
+changes, all data synthetic):
+```sh
+DS_REQUIRE_UNIX_SOCKET=1 go test ./internal/motorpreview ./internal/saasauth -run 'TestSeparateProcess|TestFixedEndpoint|TestMotorSocketRoutingAcrossProcesses|TestOverviewDecoding' -count=1 -v
+```
+The environment flag makes lack of socket support a failure rather than a
+silent skip. The development environment blocked AF_UNIX; the actual
+separate-process tests still have to pass on the target host.
