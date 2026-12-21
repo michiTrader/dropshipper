@@ -1,0 +1,29 @@
+[Unit]
+Description=Dropshipper isolated test worker %i
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=dropshipper-isolated-%i
+StateDirectoryMode=0700
+UMask=0077
+# Required file; only PORT is passed to Motor. Never put secrets here.
+EnvironmentFile=/etc/dropshipper/isolated-%i.env
+WorkingDirectory=/var/lib/dropshipper-isolated-%i
+# Reject missing, malformed, privileged, zero, or out-of-range ports instead
+# of allowing Motor to fall back to 8080. The operator assigns unique ports.
+ExecStart=/bin/sh -c 'case "$$PORT" in ""|0*|*[!0-9]*) exit 1;; esac; [ "$${#PORT}" -le 5 ] && [ "$$PORT" -ge 1024 ] && [ "$$PORT" -le 65535 ] || exit 1; exec /usr/bin/env -i BIND_HOST=127.0.0.1 PORT="$$PORT" DATA_DIR=/var/lib/dropshipper-isolated-%i KNOWLEDGE_DIR=/opt/dropshipper-isolated/knowledge NEGOCIO_FILE=/var/lib/dropshipper-isolated-%i/negocio.yaml /opt/dropshipper-isolated/motor -dir /var/lib/dropshipper-isolated-%i servir'
+Restart=no
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

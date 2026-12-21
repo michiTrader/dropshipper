@@ -35,8 +35,13 @@ type env struct {
 
 func newEnv(t *testing.T, token string) *env {
 	t.Helper()
+	return newEnvAt(t, token, ":memory:")
+}
+
+func newEnvAt(t *testing.T, token, dbPath string) *env {
+	t.Helper()
 	kdir := filepath.Join("..", "..", "knowledge")
-	st, err := store.OpenPath(":memory:")
+	st, err := store.OpenPath(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
