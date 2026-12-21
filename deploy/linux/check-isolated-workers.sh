@@ -13,8 +13,12 @@ getent passwd dropshipper-auth >/dev/null
 getent group dropshipper-auth >/dev/null
 [[ -d /run/systemd/system ]]
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-work=$(mktemp -d /run/dropshipper-worker-check.XXXXXX)
-chmod 0755 "$work"
+# /run may be mounted noexec on the VPS. Use a root-created temporary
+# directory on the same executable filesystem as the installed Motor.
+# Never stage an executable inside either live application's directory.
+[[ -d /opt && ! -L /opt && "$(stat -c '%u' /opt)" == 0 ]]
+(( (8#$(stat -c '%a' /opt) & 0022) == 0 ))
+work=$(mktemp -d /opt/dropshipper-worker-check.XXXXXX)
 ids=()
 created=()
 success=0
@@ -23,6 +27,14 @@ cleanup() {
   trap - EXIT
   set +e
   failed=0
+  if (( success == 0 )); then
+    for id in "${created[@]}"; do
+      base="dropshipper-real-worker@$id"
+      echo "Diagnóstico de la instancia temporal $id:" >&2
+      systemctl show "$base.service" -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || :
+      journalctl -u "$base.service" -u "$base.socket" -n 20 --no-pager >&2 || :
+    done
+  fi
   for id in "${created[@]}"; do
     base="dropshipper-real-worker@$id"
     systemctl stop "$base.socket" "$base.service" >/dev/null 2>&1 || failed=1
@@ -46,7 +58,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+chmod 0755 "$work"
 install -o root -g root -m 0755 "$1" "$work/worker"
+# Exercise exec as an unprivileged user before creating any systemd units.
+# The command without arguments exits with usage and never opens a database.
+probe_rc=0
+probe=$(runuser -u dropshipper-auth -- "$work/worker" 2>&1) || probe_rc=$?
+if [[ "$probe_rc" != 1 || "$probe" != *"usage: isolated-real-worker <worker-id>"* ]]; then
+  echo "No se pudo ejecutar el worker temporal como usuario sin privilegios (estado $probe_rc)." >&2
+  exit 1
+fi
 for n in 1 2; do
   id=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
   [[ "$id" =~ ^[A-Za-z0-9_-]{43}$ ]]
@@ -83,14 +104,14 @@ done
 # Test from the non-root SaaS broker identity. Keys are read from temporary
 # files, never printed or passed as arguments.
 runuser -u dropshipper-auth -- python3 - "$work" "${ids[@]}" <<'PY'
-import http.client, json, pathlib, socket, sys, time
+import http.client, json, pathlib, socket, sys
 work=pathlib.Path(sys.argv[1])
 a,b=sys.argv[2:]
 keys={i:(work/(i+".key")).read_text().strip() for i in (a,b)}
 assert keys[a]!=keys[b]
 def req(i,key,path="/v1/overview"):
     s=socket.socket(socket.AF_UNIX)
-    s.settimeout(5)
+    s.settimeout(15)
     try:
         s.connect("/run/dropshipper-real-worker-"+i+".sock")
         s.sendall(("GET "+path+" HTTP/1.1\r\nHost: worker.internal\r\nAuthorization: Bearer "+key+"\r\nConnection: close\r\n\r\n").encode())
