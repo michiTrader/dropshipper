@@ -40,6 +40,9 @@ var schemaV6 string
 //go:embed reply_draft_v9.sql
 var schemaV9 string
 
+//go:embed motor_binding_v10.sql
+var schemaV10 string
+
 var ErrNotFound = errors.New("cuenta, negocio o sesión no encontrado")
 
 type Registry struct{ db *sql.DB }
@@ -115,6 +118,10 @@ func Open(path string) (*Registry, error) {
 		return nil, err
 	}
 	if _, err := db.Exec(schemaV9); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(schemaV10); err != nil {
 		db.Close()
 		return nil, err
 	}

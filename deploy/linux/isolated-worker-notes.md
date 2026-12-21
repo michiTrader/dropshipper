@@ -32,3 +32,28 @@ as production-grade tenant isolation or run real businesses on it. A reused
 instance state directory can retain earlier settings, even after its env file
 changes. Dynamic identities and systemd sandbox features depend on the host;
 review their actual behavior and isolation before any pilot.
+
+## Workspace routing milestone
+
+Registry schema v10 reserves an opaque, unique test-worker ID for each
+workspace through the internal trusted `ReserveTestMotor` method. Reserving
+an existing workspace again returns its existing ID, including after a
+registry restart. No browser endpoint can create, redirect, or reassign this
+binding. No host names, ports, paths or credentials are persisted in it.
+
+`GET /api/workspaces/{id}/motor/overview` validates the current SaaS session
+and resolves membership plus binding in a single database query. A caller
+cannot pass a worker ID or arbitrary path/query through it. Unassigned
+workspaces return `sin_asignar`; a reservation without a trusted reader
+returns 503, not a fallback to another business. A configured test reader
+returns only four counts from a single SQLite read snapshot.
+
+The production command does not register readers or reserve workers. The
+test exercises two independent Motor database files, restart persistence,
+session revocation, cross-account isolation, switching within one account,
+and denial of caller-selected worker IDs. There is currently no host-to-worker
+transport, live process registry, browser selector integration, or full
+legacy panel routing. Keep the existing Motor and nginx configuration intact.
+A later transport must authenticate worker identity and preserve the private
+network namespace; do not use arbitrary reverse proxies or loosen isolation
+to make this endpoint reachable.

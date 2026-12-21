@@ -34,17 +34,18 @@ type pendingLogin struct {
 }
 
 type Server struct {
-	origin        string
-	registry      *tenancy.Registry
-	provider      Provider
-	mu            sync.Mutex
-	pending       map[string]pendingLogin
-	cloudVerifier saascloud.Verifier
-	cloudKey      []byte
-	webhookSecret string
-	webhookToken  string
-	webLink       *saasweb.Service
-	pilot         *pilotLogin
+	origin           string
+	registry         *tenancy.Registry
+	provider         Provider
+	mu               sync.Mutex
+	pending          map[string]pendingLogin
+	cloudVerifier    saascloud.Verifier
+	cloudKey         []byte
+	webhookSecret    string
+	webhookToken     string
+	webLink          *saasweb.Service
+	pilot            *pilotLogin
+	testMotorReaders map[string]TestMotorReader
 }
 
 func ValidateOrigin(origin string) error {
@@ -127,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/workspaces", s.listWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
 	mux.HandleFunc("GET /api/workspaces/{id}", s.getWorkspace)
+	mux.HandleFunc("GET /api/workspaces/{id}/motor/overview", s.testMotorOverview)
 	mux.HandleFunc("GET /api/workspaces/{id}/catalog", s.listCatalog)
 	mux.HandleFunc("POST /api/workspaces/{id}/catalog", s.saveCatalog)
 	mux.HandleFunc("GET /api/workspaces/{id}/catalog/{item}", s.getCatalog)
