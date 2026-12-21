@@ -972,6 +972,7 @@ async function boot() {
   localStorage.removeItem('ds_token');
   S.status = await api('/api/estado');
   $('#returnSaas')?.classList.toggle('hidden', S.status.enlace_saas_privado !== true);
+  $('#stripManual')?.classList.toggle('hidden', S.status.modo_manual_nube !== true);
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   connectEvents();

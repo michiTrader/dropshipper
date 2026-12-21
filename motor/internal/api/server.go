@@ -459,6 +459,17 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) forceReply(w http.ResponseWriter, r *http.Request) {
 	phone := r.PathValue("phone")
+	if s.Engine.ManualOnly {
+		c, err := s.Store.GetContact(r.Context(), phone)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !c.Simulated {
+			writeJSON(w, 409, map[string]string{"error": "Modo manual asistido: pide un borrador y revísalo antes de enviarlo."})
+			return
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()

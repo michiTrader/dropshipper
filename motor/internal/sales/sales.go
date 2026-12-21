@@ -54,6 +54,7 @@ type Service struct {
 	Now      func() time.Time
 	// AfterAutoApproval can hand an automatically approved order off to dispatch.
 	AfterAutoApproval func(context.Context, store.Order) store.Order
+	ManualOnly        bool // startup guard; no automatic real dispatch in the private pilot
 
 	mu         sync.Mutex // serialises state changes (webhook vs. owner vs. agent)
 	dispatchMu sync.Mutex // serialises creating a Dropi order with cancellation
@@ -777,7 +778,7 @@ func (s *Service) onReadyForApproval(ctx context.Context, o store.Order) store.O
 }
 
 func (s *Service) canAutoApprove(o store.Order, a config.Autonomia) (bool, string) {
-	if !a.AutoAprobarPedidos {
+	if s.ManualOnly || !a.AutoAprobarPedidos {
 		return false, ""
 	}
 	if p, ok := s.Catalog.Get(o.ProductSKU); !ok || !p.CostConfirmed {
@@ -806,7 +807,7 @@ func (s *Service) autoApprove(ctx context.Context, id int64) (store.Order, error
 // ProcessAutoApprovals resumes eligible orders from the database after a restart.
 func (s *Service) ProcessAutoApprovals(ctx context.Context) {
 	a := s.neg().Autonomia
-	if !a.AutoAprobarPedidos {
+	if s.ManualOnly || !a.AutoAprobarPedidos {
 		return
 	}
 	orders, err := s.Store.DueAutoApprovals(ctx, s.now().Add(-time.Duration(a.AutoEsperaMinutos)*time.Minute))

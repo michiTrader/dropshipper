@@ -236,3 +236,27 @@ are never overwritten by rollback. No real WhatsApp, AI, Dropi or payment
 connection is started by this deployment. Do not interpret this bridge as
 a general multi-tenant implementation; new real business workers need an
 independent OS identity, separate storage and authenticated routing.
+
+## Connected single-owner pilot — explicit manual assistance
+
+After the real bridge is installed, `enable-real-pilot-manual.sh` can install
+a Motor with `CLOUD_MANUAL_ASSISTED=1` and allow public outbound connections
+while retaining a loopback listener and denying private/link-local destination
+ranges at the systemd unit. Actual connectivity and enforcement depend on the
+host resolver and kernel/cgroup support; the installer reports the effective
+configuration and checks the runtime manual guard, not third-party credentials.
+It refuses automatic approvals, automatic follow-up or an active ngrok tunnel
+in the saved settings before making any changes. It backs up files while the
+Motor is stopped, and restores the previous binary and network drop-in on failure.
+
+Manual assistance is enforced at engine, sales, and API boundaries: real inbound
+messages are saved without scheduling an answer; pending replies and automatic
+follow-ups are not resumed; the owner cannot resume automatic real chat replies;
+automatic approval is refused regardless of saved configuration. System-generated
+customer notices become panel alerts rather than outgoing messages; owner
+notifications remain in-panel except an explicitly requested test. A user can
+request an AI draft and send it only after reviewing it; manual text, attachments
+and explicitly approved order operations remain available. Simulator chats may
+still use the simulator's AI. No service is configured with credentials by the
+installer. The account service stays unchanged. This remains one private
+business, not a shared production multi-tenant Motor.

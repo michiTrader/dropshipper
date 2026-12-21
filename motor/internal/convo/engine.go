@@ -69,6 +69,8 @@ type Engine struct {
 	Debounce    time.Duration
 	BubblePause time.Duration
 	ReplyWindow func() time.Duration // zero or nil means no channel-specific deadline
+	// ManualOnly is fixed at startup for the connected private pilot.
+	ManualOnly bool
 
 	mu     sync.Mutex
 	timers map[string]replyTimer
@@ -250,7 +252,7 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 			e.Events.Publish(Event{Type: "contacto", Phone: in.Phone})
 		}
 	}
-	if contact.AIPaused {
+	if contact.AIPaused || (e.ManualOnly && !contact.Simulated) {
 		e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
 		return nil
 	}
@@ -307,7 +309,7 @@ func (e *Engine) RunPendingReplies(ctx context.Context) {
 }
 
 func (e *Engine) resumePendingReplies(ctx context.Context) {
-	if !e.waReady() {
+	if e.ManualOnly || !e.waReady() {
 		return
 	}
 	pending, err := e.Store.PendingWhatsAppReplies(ctx)
@@ -410,7 +412,7 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	defer l.Unlock()
 
 	contact, err := e.Store.GetContact(ctx, phone)
-	if err != nil || contact.AIPaused {
+	if err != nil || contact.AIPaused || (e.ManualOnly && !contact.Simulated) {
 		return
 	}
 	pending, err := e.Store.PendingReply(ctx, phone)
@@ -571,6 +573,15 @@ func (e *Engine) OwnerSend(ctx context.Context, phone, text string) error {
 
 // SetPaused pauses ("Yo tomo") or resumes the AI for a chat.
 func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error {
+	if e.ManualOnly && !paused {
+		c, err := e.Store.GetContact(ctx, phone)
+		if err != nil {
+			return err
+		}
+		if !c.Simulated {
+			return errors.New("El piloto está en modo manual asistido; aprueba cada mensaje desde el chat.")
+		}
+	}
 	gate := e.lockFor("\x00" + phone)
 	gate.Lock()
 	defer gate.Unlock()
@@ -599,6 +610,12 @@ func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error
 // NotifyCustomer implements sales.Notifier: system messages (approval,
 // tracking number, payment received) go into the chat and over WhatsApp.
 func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
+	if e.ManualOnly {
+		// Preserve an auditable notice rather than sending an unsolicited system message.
+		_, _ = e.Store.AddAlert(ctx, store.Alert{Phone: phone, Kind: store.AlertInfo, Message: "Aviso pendiente de revisión manual: " + text})
+		e.Events.Publish(Event{Type: "alerta", Phone: phone})
+		return nil
+	}
 	c, err := e.Store.GetContact(ctx, phone)
 	if err != nil {
 		return err
@@ -611,7 +628,7 @@ func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
 func (e *Engine) NotifyOwner(ctx context.Context, text string) {
 	e.Events.Publish(Event{Type: "alerta", Text: text})
 	owner := strings.TrimSpace(e.neg().Notificar.WhatsAppDueno)
-	if owner == "" || !e.waReady() {
+	if e.ManualOnly || owner == "" || !e.waReady() {
 		return
 	}
 	go func() {

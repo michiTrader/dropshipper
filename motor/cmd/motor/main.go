@@ -115,6 +115,10 @@ func serve(dir string, lg *log.Logger) error {
 			return err
 		}
 	}
+	manualOnly := os.Getenv("CLOUD_MANUAL_ASSISTED") == "1"
+	if manualOnly && (cloudOrigin == "" || bridgeKey == "") {
+		return errors.New("modo conectado requiere enlace privado HTTPS")
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, fmt.Sprint(cfg.Port)))
 	if err != nil {
 		return err
@@ -164,6 +168,8 @@ func serve(dir string, lg *log.Logger) error {
 		}
 		return 24 * time.Hour
 	}
+	engine.ManualOnly = manualOnly
+	sv.ManualOnly = manualOnly
 	sv.Notifier = engine
 	defer engine.Close()
 	srv := &api.Server{

@@ -100,7 +100,7 @@ type orderTransport func(*http.Request) (*http.Response, error)
 func (f orderTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestAutomaticApprovalHandoffAndShipmentStatus(t *testing.T) {
-	for _, mode := range []string{"real", "simulador", "error de Dropi", "fuera de las reglas", "cancelado durante la espera"} {
+	for _, mode := range []string{"real", "simulador", "error de Dropi", "fuera de las reglas", "cancelado durante la espera", "piloto manual"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newEnv(t, "")
 			err := e.set.Update(t.Context(), func(st *settings.Settings) error {
@@ -128,6 +128,10 @@ func TestAutomaticApprovalHandoffAndShipmentStatus(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"isSuccess":true,"objects":{"id":9912}}`))}, nil
 			})
 			e.srv.Sales.AfterAutoApproval = e.srv.ShipAutoApproved
+			if mode == "piloto manual" {
+				e.srv.Sales.ManualOnly = true
+				e.srv.Engine.ManualOnly = true
+			}
 			now := time.Now().UTC()
 			e.srv.Sales.Now = func() time.Time { return now }
 			id := pendingOrder(t, e, store.OrderDraft, "555")
@@ -183,7 +187,7 @@ func TestAutomaticApprovalHandoffAndShipmentStatus(t *testing.T) {
 			if last.Code != 200 {
 				t.Fatalf("estado de envío: %d %s", last.Code, last.Body)
 			}
-			want := map[string]string{"real": store.OrderInDropi, "simulador": store.OrderApproved, "error de Dropi": store.OrderApproved, "fuera de las reglas": store.OrderPendingApprove, "cancelado durante la espera": store.OrderCancelled}
+			want := map[string]string{"real": store.OrderInDropi, "simulador": store.OrderApproved, "error de Dropi": store.OrderApproved, "fuera de las reglas": store.OrderPendingApprove, "cancelado durante la espera": store.OrderCancelled, "piloto manual": store.OrderPendingApprove}
 			wantCalls := 0
 			if mode == "real" || mode == "error de Dropi" {
 				wantCalls = 1

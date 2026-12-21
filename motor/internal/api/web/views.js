@@ -53,6 +53,7 @@ async function showChat(phone) {
   catch (err) { if (request === chatOpenRequest && S.chatPhone === phone) pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
   if (request !== chatOpenRequest || S.chatPhone !== phone) return;
   const c = data.contacto;
+  const manual = S.status?.modo_manual_nube === true && !c.simulated;
   const open = data.pedidos.find((o) => ['borrador', 'esperando_pago', 'por_aprobar'].includes(o.status)) || data.pedidos[0];
   pane.innerHTML = `
     <div class="chat-head">
@@ -66,19 +67,19 @@ async function showChat(phone) {
       <button class="btn small" id="chatAudit" type="button">${ic('brain', 14)} Qué hizo la IA</button>
       <button class="btn small" id="chatArchive" type="button" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
       <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
-      ${c.ai_paused
+      ${manual ? '' : c.ai_paused
         ? `<button class="btn small ok" id="chatResume" type="button">${ic('bot', 14)} Devolver a la IA</button>`
         : `<button class="btn small" id="chatTake" type="button">${ic('hand', 14)} Tomar el chat</button>`}
     </div>
-    ${c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
+    ${manual ? '<div class="paused-bar">Modo manual asistido: revisa los borradores antes de enviarlos.</div>' : c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
     <div class="chat-body" id="chatBody"></div>
     <button class="btn small hidden" id="chatOlder" type="button">Ver mensajes anteriores</button>
     ${data.contexto_desde ? '<button class="btn small hidden" id="chatPrevious" type="button">Ver historial previo al reinicio</button>' : ''}
     <form class="chat-input" id="chatForm">
-      ${c.ai_paused ? '<button class="btn" type="button" id="chatAssist">Pedir borrador a Laia</button>' : ''}
+      ${(manual || c.ai_paused) ? '<button class="btn" type="button" id="chatAssist">Pedir borrador a Laia</button>' : ''}
       <button class="btn small icon" type="button" id="chatAttach" aria-label="Adjuntar foto o video" title="Adjuntar foto o video">${ic('image', 17)}</button>
       <input id="chatFile" type="file" accept="image/jpeg,image/png,video/mp4" hidden>
-      <textarea id="chatText" rows="1" placeholder="${c.ai_paused ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
+      <textarea id="chatText" rows="1" placeholder="${(manual || c.ai_paused) ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
       <button class="btn primary btn-send" type="submit" aria-label="Enviar mensaje">${ic('send', 17)}<span>Enviar</span></button>
     </form>
     <div class="chat-drop-hint" aria-hidden="true">Suelta una foto o video para adjuntarlo</div>`;

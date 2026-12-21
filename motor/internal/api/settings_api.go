@@ -116,6 +116,9 @@ func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
 		if err := readJSON(r, &n); err != nil {
 			return errors.New("los datos enviados no son válidos")
 		}
+		if s.Engine != nil && s.Engine.ManualOnly && (n.Autonomia.AutoAprobarPedidos || n.Conversacion.SeguimientoActivo) {
+			return errors.New("Modo manual asistido: desactiva la aprobación automática y el seguimiento automático.")
+		}
 		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
 		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
 			n.Conversacion.SeguimientoDesde = time.Now().UTC()
@@ -651,6 +654,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"tienda":              n.NombreTienda,
 		"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
+		"modo_manual_nube":    s.Engine != nil && s.Engine.ManualOnly,
 		"persona":             n.Persona,
 		"ia": map[string]any{
 			"configurada": s.Hub.AI.Ready(), "proveedor": prov.Name, "modelo": prov.Model, "endpoint": prov.BaseURL,
