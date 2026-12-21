@@ -14,6 +14,7 @@ import (
 // session. No routes or customer records are proxied by the account service.
 type legacyBridge struct {
 	workspace string
+	key       string
 	open      func(context.Context) (*http.Cookie, error)
 }
 
@@ -21,9 +22,16 @@ func (s *Server) ConfigurePrivateLegacyBridge(ctx context.Context, workspace, ke
 	if s.pilot == nil || pilotbridge.ValidateKey(key) != nil || s.autoTestOverview != nil || len(s.testMotorReaders) != 0 {
 		return errors.New("el Motor real requiere piloto privado sin trabajadores sintéticos")
 	}
-	w, err := s.registry.Workspace(ctx, s.pilot.owner.ID, workspace)
-	if err != nil || w.Role != "owner" {
-		return errors.New("negocio real no pertenece al piloto")
+	if s.privateTeams {
+		ok, err := s.registry.HasPrivateWorkspaceOwner(ctx, workspace)
+		if err != nil || !ok {
+			return errors.New("negocio real no pertenece al piloto")
+		}
+	} else {
+		w, err := s.registry.Workspace(ctx, s.pilot.owner.ID, workspace)
+		if err != nil || w.Role != "owner" {
+			return errors.New("negocio real no pertenece al piloto")
+		}
 	}
 	origin, err := url.Parse(s.origin)
 	if err != nil {
@@ -34,7 +42,7 @@ func (s *Server) ConfigurePrivateLegacyBridge(ctx context.Context, workspace, ke
 		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirección no permitida") },
 	}
-	s.legacy = &legacyBridge{workspace: workspace, open: func(ctx context.Context) (*http.Cookie, error) {
+	s.legacy = &legacyBridge{workspace: workspace, key: key, open: func(ctx context.Context) (*http.Cookie, error) {
 		req, e := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:18080"+pilotbridge.Path, nil)
 		if e != nil {
 			return nil, e
@@ -63,11 +71,11 @@ func validLegacyCookie(c *http.Cookie) bool {
 	return c != nil && c.Name == pilotbridge.CookieName && c.Value != "" && c.Valid() == nil && c.Path == "/" && c.Domain == "" && c.Secure && c.HttpOnly && c.SameSite == http.SameSiteStrictMode && c.Expires.After(time.Now()) && c.MaxAge > 0
 }
 func (s *Server) legacyFor(ctx context.Context, user, workspace string) bool {
-	if s.legacy == nil || s.pilot == nil || user != s.pilot.owner.ID || workspace != s.legacy.workspace {
+	if s.legacy == nil || s.pilot == nil || workspace != s.legacy.workspace {
 		return false
 	}
 	w, err := s.registry.Workspace(ctx, user, workspace)
-	return err == nil && w.Role == "owner"
+	return err == nil && (s.privateTeams && (w.Role == "owner" || w.Role == "member") || !s.privateTeams && user == s.pilot.owner.ID && w.Role == "owner")
 }
 func (s *Server) openLegacy(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.user(w, r)
@@ -76,6 +84,14 @@ func (s *Server) openLegacy(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.RawQuery != "" || !s.legacyFor(r.Context(), u.ID, r.PathValue("id")) {
 		fail(w, 404, "Motor real no asignado a este negocio")
+		return
+	}
+	if s.privateTeams {
+		if _, ok := s.googleTeamUser(w, r); !ok {
+			return
+		}
+		clearLegacyCookie(w)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	c, err := s.legacy.open(r.Context())

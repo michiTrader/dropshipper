@@ -47,6 +47,7 @@ type Server struct {
 	webhookToken        string
 	webLink             *saasweb.Service
 	pilot               *pilotLogin
+	privateTeams        bool
 	legacy              *legacyBridge
 	realMotorReaders    map[string]RealMotorReader
 	realMotorOperations map[string]RealMotorOperations
@@ -133,6 +134,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/google/start", s.start)
 	mux.HandleFunc("GET "+CallbackPath, s.callback)
 	mux.HandleFunc("GET /auth/session", s.session)
+	mux.HandleFunc("GET /auth/team/invitations", s.pendingInvites)
+	mux.HandleFunc("POST /auth/team/invitations/{invite}", s.acceptInvite)
+	mux.HandleFunc("GET /auth/internal/legacy-access", s.legacyAccess)
+	mux.HandleFunc("GET /api/workspaces/{id}/team", s.workspaceTeam)
+	mux.HandleFunc("POST /api/workspaces/{id}/team/invitations", s.createInvite)
+	mux.HandleFunc("DELETE /api/workspaces/{id}/team/invitations/{invite}", s.cancelInvite)
+	mux.HandleFunc("DELETE /api/workspaces/{id}/team/members/{member}", s.removeMember)
+	mux.HandleFunc("POST /api/workspaces/{id}/team/transfer", s.transferWorkspace)
+	mux.HandleFunc("PUT /api/workspaces/{id}/team/name", s.renameWorkspace)
 	mux.HandleFunc("DELETE /auth/session", s.logout)
 	mux.HandleFunc("GET /api/workspaces", s.listWorkspaces)
 	mux.HandleFunc("POST /api/workspaces", s.createWorkspace)
@@ -286,12 +296,15 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	secret, err := s.registry.IssueSession(r.Context(), u.ID, sessionLife)
+	secret, err := s.registry.IssueGoogleSession(r.Context(), u.ID, sessionLife)
 	if err != nil {
 		fail(w, 500, "no se pudo crear la sesión")
 		return
 	}
 	setCookie(w, sessionCookie, secret, sessionLife)
+	if s.legacy != nil {
+		clearLegacyCookie(w)
+	}
 	// Fixed internal destination: no caller-controlled redirect.
 	http.Redirect(w, r, "/saas/", http.StatusSeeOther)
 }
@@ -313,8 +326,15 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) (tenancy.User, boo
 	}
 	if s.pilot != nil {
 		if u.ID != s.pilot.owner.ID {
-			fail(w, 401, "sesión no válida para este piloto")
-			return tenancy.User{}, false
+			allowed, e := s.registry.TeamUser(r.Context(), u.ID)
+			if e != nil {
+				fail(w, 500, "no se pudo comprobar la sesión")
+				return tenancy.User{}, false
+			}
+			if !s.privateTeams || !allowed {
+				fail(w, 401, "sesión no válida para este piloto")
+				return tenancy.User{}, false
+			}
 		}
 	} else {
 		pilot, err := s.registry.IsPilotOwner(r.Context(), u.ID)
@@ -322,7 +342,12 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) (tenancy.User, boo
 			fail(w, 500, "no se pudo comprobar la sesión")
 			return tenancy.User{}, false
 		}
-		if pilot {
+		team, e := s.registry.TeamUser(r.Context(), u.ID)
+		if e != nil {
+			fail(w, 500, "no se pudo comprobar la sesión")
+			return tenancy.User{}, false
+		}
+		if pilot || team {
 			fail(w, 401, "sesión no válida para este modo")
 			return tenancy.User{}, false
 		}
@@ -332,7 +357,15 @@ func (s *Server) user(w http.ResponseWriter, r *http.Request) (tenancy.User, boo
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	if u, ok := s.user(w, r); ok {
-		sendJSON(w, 200, u)
+		enabled := false
+		if s.privateTeams {
+			c, _ := r.Cookie(sessionCookie)
+			enabled, _ = s.registry.GoogleSession(r.Context(), c.Value, u.ID)
+		}
+		sendJSON(w, 200, struct {
+			tenancy.User
+			Team bool `json:"equipo"`
+		}{u, enabled})
 	}
 }
 

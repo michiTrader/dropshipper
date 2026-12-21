@@ -84,6 +84,13 @@ func setPanelSession(w http.ResponseWriter, r *http.Request, token string) {
 
 func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if s.TeamAccess {
+		if s.requireTeamAccess(w, r) {
+			setPanelSession(w, r, "")
+			writeJSON(w, 200, map[string]bool{"ok": true, "local": false})
+		}
+		return
+	}
 	if !samePanelOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "abre el acceso desde el panel"})
 		return

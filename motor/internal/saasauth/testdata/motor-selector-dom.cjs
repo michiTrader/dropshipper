@@ -70,7 +70,7 @@ async function main(){
       assert.equal(pe('preview-contacts').textContent,'');
     }finally{panelDOM.window.close()}
     const before=overviewRequests;switchTo('Sin instancia');assert(el('motor-overview').hidden);assert(el('motor-panel-link').hidden);assert.deepEqual(counts(),[]);
-    await until(()=>overviewRequests>before,'unassigned response');await until(()=>!el('motor-overview').hidden,'unassigned status');assert(el('motor-overview-status').textContent.includes('aún no tiene Motor'));assert(!el('motor-overview-refresh').hidden);el('motor-overview-refresh').click();await until(()=>!el('motor-overview').hidden,'unassigned refresh');assert.deepEqual(counts(),[]);
+    await until(()=>overviewRequests>before,'unassigned response');await until(()=>!el('motor-overview').hidden,'unassigned status');assert(el('motor-overview-status').textContent.includes('aún no tiene un panel'));assert(!el('motor-overview-refresh').hidden);el('motor-overview-refresh').click();await until(()=>!el('motor-overview').hidden,'unassigned refresh');assert.deepEqual(counts(),[]);
     switchTo('No disponible');await until(()=>el('motor-overview-status').textContent.includes('no disponible'),'worker unavailable');assert.deepEqual(counts(),[]);
     hold=true;switchTo('Beta');await until(()=>released!==null,'held reply before logout');
     el('logout').click();await until(()=>!el('login').hidden,'signed out');

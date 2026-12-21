@@ -7,9 +7,9 @@
   <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Motor">
+  <meta name="apple-mobile-web-app-title" content="Dropshia">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <title>Dropshipper · Motor</title>
+  <title>Dropshia · Panel</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -22,7 +22,7 @@
 <!-- Conexión inicial: no dejar pantalla vacía si el celular pierde red. -->
 <div id="startupError" class="login hidden">
   <div class="card login-card" role="status">
-    <div class="brand"><img class="logo" src="/icon.svg" alt=""><span>Dropshipper</span></div>
+    <div class="brand"><img class="logo" src="/icon.svg" alt=""><span>Dropshia</span></div>
     <h1>Conexión no disponible</h1>
     <p class="muted small">Verifica tu conexión a internet y vuelve a intentar. Tus datos permanecen en el servidor.</p>
     <button id="startupRetry" class="btn primary" type="button">Reintentar</button>
@@ -31,7 +31,7 @@
 <!-- Acceso -->
 <div id="login" class="login hidden">
   <form id="loginForm" class="card login-card" autocomplete="off">
-    <div class="brand" style="color:var(--text);padding:0 0 6px"><img class="logo" src="/icon.svg" alt=""><span>Dropshipper Motor</span></div>
+    <div class="brand" style="color:var(--text);padding:0 0 6px"><img class="logo" src="/icon.svg" alt=""><span>Dropshia</span></div>
     <h1>Acceso al panel</h1>
     <p id="loginHelp" class="muted small" style="margin:0">Escribe el token de administrador.</p>
     <label class="field" id="loginTokenRow"><span>Token de administrador</span>
@@ -47,7 +47,7 @@
 <!-- Aplicación -->
 <div id="app" class="layout hidden">
   <aside class="sidebar">
-    <div class="brand"><img class="logo" src="/icon.svg" alt=""><div>Dropshipper<small>Motor de ventas</small></div></div>
+    <div class="brand"><img class="logo" src="/icon.svg" alt=""><div>Dropshia<small>Gestión de negocios</small></div></div>
     <nav id="nav" aria-label="Navegación principal">
       <a href="#inicio" data-view="inicio"><i data-ic="home"></i><span>Inicio</span></a>
       <a href="#chats" data-view="chats" aria-label="Conversaciones"><i data-ic="message"></i><span class="nav-full-label">Conversaciones</span><span class="nav-short-label" aria-hidden="true">Chats</span><span class="badge" id="badgeChats"></span></a>
@@ -67,7 +67,7 @@
 
   <div class="workspace">
   <header class="appbar">
-    <div class="appbar-brand"><img src="/icon.svg" alt=""><span>Dropshipper</span></div>
+    <div class="appbar-brand"><img src="/icon.svg" alt=""><span>Dropshia</span></div>
     <a id="shipmentCorner" class="btn shipment-corner" href="#pedidos">
       <i data-ic="truck"></i>
       <span class="shipment-corner-text" role="status">
@@ -76,7 +76,7 @@
       </span>
     </a>
     <span class="appbar-spacer"></span>
-    <a id="returnSaas" class="btn small hidden" href="/saas/">Mis negocios</a>
+    <a id="returnSaas" class="btn small hidden" href="/saas/?negocios=1">Mis negocios</a>
     <div class="live" id="liveDot" role="status"><i></i><span id="liveText">Sin conexión en vivo</span></div>
   </header>
   <div id="stripManual" class="strip info hidden" role="status"><div class="txt"><b>Modo manual asistido.</b> <span>Revisa y envía cada mensaje; aprueba cada pedido.</span></div></div>

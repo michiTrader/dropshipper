@@ -152,7 +152,7 @@ async function api(path, opts = {}) {
   let data = null;
   try { data = await res.json(); } catch (_) { /* cuerpo vacío */ }
   if (res.status === 401) {
-    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error, data && data.enlace_saas_privado === true);
+    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error, data && data.enlace_saas_privado === true, data && data.acceso_equipo === true);
     throw new ApiError((data && data.error) || 'Token inválido');
   }
   if (!res.ok) throw new ApiError((data && data.error) || ('Error ' + res.status));
@@ -196,7 +196,7 @@ async function busy(btn, fn) {
 }
 
 // ---------- acceso ----------
-function showLogin(mode, msg, hasSaas = false) {
+function showLogin(mode, msg, hasSaas = false, teamAccess = false) {
   $('#startupError')?.classList.add('hidden');
   if (es) { es.close(); es = null; }
   $('#loginSaas')?.classList.toggle('hidden', !hasSaas);
@@ -207,11 +207,11 @@ function showLogin(mode, msg, hasSaas = false) {
   const row = $('#loginTokenRow');
   const submit = $('#loginTokenSubmit');
   const recovery = $('#loginRecovery');
-  recovery?.classList.toggle('hidden', !hasSaas || mode === 'sin_token');
+  recovery?.classList.toggle('hidden', !hasSaas || teamAccess || mode === 'sin_token');
   submit?.classList.toggle('hidden', hasSaas || mode === 'sin_token');
   if (hasSaas) {
     row.classList.add('hidden');
-    help.textContent = 'Entra a tu cuenta de Dropshipper y abre tu negocio. No necesitas generar otro token.';
+    help.textContent = 'Entra a tu cuenta de Dropshia y selecciona tu negocio. No necesitas otro token.';
   } else if (mode === 'sin_token') {
     row.classList.add('hidden');
     help.innerHTML = 'Por seguridad, mientras no exista un token de acceso el panel solo se abre desde el mismo computador donde corre el Motor. Abre el panel desde ese computador (dirección http://localhost), entra a Conexiones → Seguridad y acceso, crea el token y úsalo aquí.';

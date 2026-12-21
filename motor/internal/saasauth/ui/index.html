@@ -24,7 +24,7 @@
 <p id="notice" role="status" aria-live="polite" hidden></p>
 <section id="login" class="login card" hidden>
 <h1>Tu negocio, en un solo lugar</h1>
-<p>Inicia sesión para gestionar tus negocios y sus catálogos.</p>
+<p>Entra a tu cuenta para acceder a tus tiendas.</p>
 <a id="google-login" class="primary login-link" href="/auth/google/start" hidden>Continuar con Google</a>
 <button id="pilot-recovery" type="button" class="quiet" hidden>Usar clave de recuperación</button>
 <form id="pilot-login" method="post" hidden>
@@ -32,6 +32,7 @@
 <button class="primary" type="submit">Iniciar sesión</button>
 </form>
 </section>
+<section id="pending-invites" class="card invitations" hidden><h2>Invitaciones de negocios</h2><div id="pending-list"></div></section>
 <div id="app" class="workspace" hidden>
 <aside class="card sidebar">
 <div class="side-heading"><h2>Mis negocios</h2><button id="show-business" class="small" type="button">+ Crear</button></div>
@@ -49,10 +50,10 @@
 <section class="content">
 <div id="no-business" class="card empty" hidden><h1>Crea tu primer negocio</h1><p>Elige un nombre y si ofreces productos, servicios o ambos.</p><button id="first-business" class="primary" type="button">Crear negocio</button></div>
 <div id="workspace-content" hidden>
-<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1></div></div>
-<section id="motor-overview" class="card motor-overview" aria-label="Motor del negocio" hidden><p id="motor-overview-status" role="status"></p><dl id="motor-overview-counts"></dl><a id="motor-panel-link" class="login-link" hidden>Abrir Motor de pruebas</a><button id="motor-real-open" type="button" class="primary" hidden>Abrir Motor real</button><button id="motor-isolated-open" type="button" class="primary" hidden>Abrir Motor aislado</button><button id="motor-overview-refresh" type="button" class="small" hidden>Actualizar estado</button></section>
+<div class="page-heading"><div><p class="eyeline" id="context"></p><h1 id="business-name"></h1></div><button id="team-open" class="quiet" type="button" hidden>Equipo y ajustes</button></div>
+<section id="motor-overview" class="card motor-overview" aria-label="Panel del negocio" hidden><p id="motor-overview-status" role="status"></p><dl id="motor-overview-counts"></dl><a id="motor-panel-link" class="login-link" hidden>Ver demostración</a><a id="panel-google-relogin" class="primary login-link" href="/auth/google/start" hidden>Volver a entrar con Google</a><button id="motor-real-open" type="button" class="primary" hidden>Entrar al panel</button><button id="motor-isolated-open" type="button" class="primary" hidden>Ver panel del negocio</button><button id="motor-overview-refresh" type="button" class="small" hidden>Actualizar estado</button></section>
 <section id="motor-isolated-panel" class="card isolated-panel" aria-labelledby="isolated-title" hidden>
-<div class="module-heading"><div><h2 id="isolated-title" tabindex="-1">Motor aislado</h2><p class="isolated-note">Productos y conversaciones de este negocio. Las conexiones y el envío aún no están habilitados aquí.</p></div><button type="button" id="isolated-close" class="quiet">Volver</button></div>
+<div class="module-heading"><div><h2 id="isolated-title" tabindex="-1">Panel del negocio</h2><p class="isolated-note">Productos y conversaciones de este negocio. Las conexiones y el envío aún no están habilitados aquí.</p></div><button type="button" id="isolated-close" class="quiet">Volver</button></div>
 <nav class="isolated-nav" aria-label="Registros del Motor"><button type="button" id="isolated-products" aria-current="page">Productos</button><button type="button" id="isolated-chats">Conversaciones</button><button type="button" id="isolated-reload" class="quiet">Actualizar</button></nav>
 <label class="isolated-filter" id="isolated-archived-label" hidden><input type="checkbox" id="isolated-archived"> Archivadas</label>
 <p id="isolated-status" role="status" class="isolated-note"></p>
@@ -216,6 +217,15 @@
 </div>
 </section>
 </div>
+<dialog id="team-dialog" class="card team-dialog" aria-labelledby="team-title">
+<div class="module-heading"><h2 id="team-title">Equipo y ajustes</h2><button id="team-close" type="button" class="quiet">Cerrar</button></div>
+<p id="team-status" role="status" aria-live="polite"></p>
+<form id="rename-business"><label>Nombre del negocio<input name="nombre" maxlength="120" required></label><div class="actions"><button type="submit" class="quiet">Guardar nombre</button></div></form>
+<section class="team-section"><h3>Personas con acceso</h3><div id="team-members"></div></section>
+<form id="invite-form" class="team-section"><h3>Invitar colaborador</h3><label>Gmail del colaborador<input name="correo" type="email" placeholder="correo@gmail.com" maxlength="254" required></label><p class="team-help" id="invite-help">La invitación estará disponible durante 7 días al entrar con esa cuenta de Google. No se envía correo automáticamente.</p><button type="submit" class="primary">Crear invitación</button></form>
+<section class="team-section"><h3>Invitaciones pendientes</h3><div id="team-invites"></div></section>
+<form id="transfer-form" class="team-section" hidden><h3>Transferir propiedad</h3><p>Los datos y conexiones permanecen en este negocio. El nuevo propietario controlará el equipo.</p><label>Nuevo propietario<select name="destino" required></select></label><label>Confirma escribiendo el nombre del negocio<input name="confirmacion" required maxlength="120" autocomplete="off"></label><label class="team-check"><input name="conservar" type="checkbox"> Conservar mi acceso como colaborador</label><div class="actions"><button type="submit" class="danger">Transferir propiedad</button></div></form>
+</dialog>
 <noscript><p>Activa JavaScript para gestionar tus negocios.</p></noscript>
 </main>
 </body>

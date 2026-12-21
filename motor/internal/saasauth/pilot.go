@@ -75,7 +75,7 @@ func (s *Server) authMethod(w http.ResponseWriter, r *http.Request) {
 			method = "pilot"
 		}
 	}
-	sendJSON(w, 200, map[string]string{"metodo": method})
+	sendJSON(w, 200, map[string]any{"metodo": method, "equipo": s.privateTeams})
 }
 func (p *pilotLogin) failure() bool {
 	p.mu.Lock()

@@ -13,7 +13,7 @@ import (
 // administrator tokens, requested destinations, or workspace identifiers.
 func (s *Server) privatePilotLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if s.CloudPanelOrigin == "" || pilotbridge.ValidateKey(s.PrivatePilotBridgeKey) != nil {
+	if s.TeamAccess || s.CloudPanelOrigin == "" || pilotbridge.ValidateKey(s.PrivatePilotBridgeKey) != nil {
 		http.NotFound(w, r)
 		return
 	}

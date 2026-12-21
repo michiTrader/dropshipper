@@ -701,7 +701,7 @@ function drawSeguridad() {
     ${est.modo_nube ? `<div class="field"><span>Dirección HTTPS del servidor</span>${copyRow(g.url_publica)}</div>` : `<form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
       <div class="inline"><input name="url_publica" value="${esc(g.url_publica)}" placeholder="https://mi-motor.ejemplo.com"><button class="btn primary" type="submit">Guardar</button></div>
       <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>`}
-    ${accountLogin ? `<a class="btn primary" href="/saas/">Ir a Mis negocios</a>` : `<div class="row gap wrap" style="margin-top:6px">
+    ${accountLogin ? `<a class="btn primary" href="/saas/?negocios=1">Ir a Mis negocios</a>` : `<div class="row gap wrap" style="margin-top:6px">
       <button class="btn primary" id="tkGen">${ic('key', 14)} ${g.token.configurada ? 'Generar token nuevo' : 'Generar token de acceso'}</button>
       <button class="btn" id="tkSet">Definir mi propio token</button>
       ${g.token.configurada ? `<button class="btn danger" id="tkDel">Quitar token</button>` : ''}</div>

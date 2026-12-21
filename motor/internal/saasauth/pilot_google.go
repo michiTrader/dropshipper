@@ -37,10 +37,13 @@ func NewPilotGoogle(ctx context.Context, origin string, registry *tenancy.Regist
 // This is invoked only after Provider.Verify returns the verified identity.
 func (s *Server) resolveGoogleLogin(ctx context.Context, identity Identity) (tenancy.User, error) {
 	if s.pilot != nil {
-		if s.pilot.googleEmail == "" || strings.ToLower(strings.TrimSpace(identity.Email)) != s.pilot.googleEmail {
-			return tenancy.User{}, tenancy.ErrNotFound
+		if strings.ToLower(strings.TrimSpace(identity.Email)) == s.pilot.googleEmail && s.pilot.googleEmail != "" {
+			return s.registry.ResolvePilotGoogleIdentity(ctx, s.pilot.owner.ID, identity.Subject, identity.Email)
 		}
-		return s.registry.ResolvePilotGoogleIdentity(ctx, s.pilot.owner.ID, identity.Subject, identity.Email)
+		if s.privateTeams {
+			return s.registry.ResolveInvitedGoogle(ctx, identity.Subject, identity.Email, identity.Name)
+		}
+		return tenancy.User{}, tenancy.ErrNotFound
 	}
 	u, err := s.registry.ResolveGoogleIdentity(ctx, identity.Subject, identity.Email, identity.Name)
 	if err != nil {
@@ -50,7 +53,11 @@ func (s *Server) resolveGoogleLogin(ctx context.Context, identity Identity) (ten
 	if err != nil {
 		return tenancy.User{}, err
 	}
-	if pilot {
+	team, err := s.registry.TeamUser(ctx, u.ID)
+	if err != nil {
+		return tenancy.User{}, err
+	}
+	if pilot || team {
 		return tenancy.User{}, tenancy.ErrNotFound
 	}
 	return u, nil

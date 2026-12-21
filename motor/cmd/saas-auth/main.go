@@ -65,6 +65,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if os.Getenv("DS_TEAM_ACCESS") == "1" {
+		if err := service.EnablePrivateTeams(); err != nil {
+			return err
+		}
+	}
 	// Explicit administrator-only opt-in. Never mix this preview with live
 	// integrations or a Google account registry. Workers have synthetic data only.
 	if raw := os.Getenv("SAAS_SYNTHETIC_WORKSPACES"); raw != "" {

@@ -668,6 +668,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"tienda":              n.NombreTienda,
 		"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
+		"acceso_equipo":       s.TeamAccess,
 		"modo_nube":           s.CloudPanelOrigin != "",
 		"modo_manual_nube":    s.Engine != nil && s.Engine.ManualOnly,
 		"persona":             n.Persona,

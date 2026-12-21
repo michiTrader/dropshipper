@@ -87,6 +87,15 @@ func (s *Server) dropkillerConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dropkillerCallback(w http.ResponseWriter, r *http.Request) {
+	if s.TeamAccess {
+		if !s.cloudPanelRequest(w, r) {
+			return
+		}
+		if s.accountRequestStatus(r) != 204 {
+			http.Error(w, "Acceso al negocio no autorizado", 401)
+			return
+		}
+	}
 	reply := func(ok bool, msg string) { providerCallbackPage(w, ok, "Dropkiller", msg, "/#cazador") }
 	q := r.URL.Query()
 	d := &s.dropkiller

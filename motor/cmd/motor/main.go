@@ -115,6 +115,10 @@ func serve(dir string, lg *log.Logger) error {
 			return err
 		}
 	}
+	teamAccess := os.Getenv("DS_TEAM_ACCESS") == "1"
+	if teamAccess && (cloudOrigin == "" || bridgeKey == "") {
+		return errors.New("el equipo requiere enlace privado HTTPS")
+	}
 	manualOnly := os.Getenv("CLOUD_MANUAL_ASSISTED") == "1"
 	if manualOnly && (cloudOrigin == "" || bridgeKey == "") {
 		return errors.New("modo conectado requiere enlace privado HTTPS")
@@ -175,7 +179,7 @@ func serve(dir string, lg *log.Logger) error {
 	defer engine.Close()
 	srv := &api.Server{
 		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
-		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, PrivatePilotBridgeKey: bridgeKey, Log: lg, Started: time.Now().UTC(),
+		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, PrivatePilotBridgeKey: bridgeKey, TeamAccess: teamAccess, Log: lg, Started: time.Now().UTC(),
 	}
 	sv.AfterAutoApproval = srv.ShipAutoApproved
 

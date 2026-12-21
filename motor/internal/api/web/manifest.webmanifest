@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Dropshipper Motor",
-  "short_name": "Motor",
-  "description": "Panel del Motor de ventas: aprobaciones, conversaciones, pedidos y envíos.",
+  "name": "Dropshia",
+  "short_name": "Dropshia",
+  "description": "Panel de gestión de negocios: aprobaciones, conversaciones, pedidos y envíos.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "/",

@@ -49,6 +49,8 @@ type Server struct {
 	// CloudPanelOrigin enables strict, single-owner cloud access. Empty preserves desktop behavior.
 	CloudPanelOrigin      string
 	PrivatePilotBridgeKey string
+	TeamAccess            bool
+	teamAuthorizer        func(context.Context, string) int
 	Log                   *log.Logger
 	Started               time.Time
 
@@ -168,6 +170,19 @@ func isLocal(r *http.Request) bool {
 // exposed to the internet by mistake never serves its data to strangers.
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.TeamAccess {
+			w.Header().Set("Cache-Control", "no-store")
+			if s.teamProbe(r) {
+				if s.cloudPanelRequest(w, r) {
+					next.ServeHTTP(w, r)
+				}
+				return
+			}
+			if s.requireTeamAccess(w, r) {
+				next.ServeHTTP(w, r)
+			}
+			return
+		}
 		want := s.Settings.AdminToken()
 		if s.CloudPanelOrigin != "" {
 			w.Header().Set("Cache-Control", "no-store")
@@ -318,10 +333,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			if s.TeamAccess && s.accountRequestStatus(r) != 204 {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case ev, ok := <-ch:
 			if !ok {
+				return
+			}
+			if s.TeamAccess && s.accountRequestStatus(r) != 204 {
 				return
 			}
 			b, _ := json.Marshal(ev)
