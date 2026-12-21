@@ -165,16 +165,18 @@ $('next-page').addEventListener('click',()=>{state.offset+=state.limit;loadCatal
 $('logout').addEventListener('click',async e=>{e.currentTarget.disabled=true;const b=e.currentTarget;try{await api('/auth/session','DELETE');signedOut();notice('Sesión cerrada.')}catch(err){flagError(err)}finally{b.disabled=false}});
 setupOperations();
 async function enterAccount(u){$('user-name').textContent=u.nombre||'Mi cuenta';visible('login',false);visible('account',true);visible('app',true);await loadWorkspaces()}
+$('pilot-recovery')?.addEventListener('click',()=>{visible('pilot-login',true);visible('pilot-recovery',false);$('pilot-login').elements.clave.focus()});
 $('pilot-login').addEventListener('submit',async e=>{
   e.preventDefault();const f=e.currentTarget,b=f.querySelector('[type=submit]');
   if(b.disabled)return;
-  const clave=f.elements.clave.value;f.reset();b.disabled=true;
+  const clave=f.elements.clave.value.trim();f.reset();b.disabled=true;
+  if(!/^[0-9a-f]{64}$/.test(clave)){b.disabled=false;notice('Usa la clave privada de 64 caracteres, no el token del Motor.',true);return}
   try{const u=await api('/auth/pilot','POST',{clave});notice();await enterAccount(u)}
   catch(err){flagError(err)}finally{b.disabled=false}
 });
 (async()=>{try{
   const m=await api('/auth/method');
-  visible('google-login',m.metodo==='google');visible('pilot-login',m.metodo==='pilot');
+  visible('google-login',m.metodo==='google'||m.metodo==='google_pilot');visible('pilot-login',m.metodo==='pilot');visible('pilot-recovery',m.metodo==='google_pilot');
   const u=await api('/auth/session');await enterAccount(u)
 }catch(e){if(!$('login').hidden)return;flagError(e);visible('login',true)}})();
 

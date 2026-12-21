@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),{JSDOM}=require('jsdom');
+const root=path.join(__dirname,'../web');
+const d=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8')).window.document;
+const source=fs.readFileSync(path.join(root,'app.js'),'utf8');
+const ctx=vm.createContext({$:id=>d.querySelector(id),window:{},es:null,hydrateIcons:()=>{}});
+vm.runInContext(source.slice(source.indexOf('function showLogin('),source.indexOf("$('#loginForm').addEventListener")),ctx);
+const hidden=id=>d.getElementById(id).classList.contains('hidden');
+ctx.showLogin('pedir','',true);
+assert(!hidden('loginSaas'));assert(hidden('loginTokenRow'));assert(hidden('loginTokenSubmit'));assert(!hidden('loginRecovery'));
+d.getElementById('loginRecovery').click();
+assert(!hidden('loginTokenRow'));assert(!hidden('loginTokenSubmit'));
+ctx.showLogin('pedir','',false);
+assert(hidden('loginSaas'));assert(hidden('loginRecovery'));assert(!hidden('loginTokenRow'));assert(!hidden('loginTokenSubmit'));
+console.log('Cloud account login primary, local token recovery preserved.');

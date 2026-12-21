@@ -691,25 +691,27 @@ function drawAsistencia() {
 
 function drawSeguridad() {
   const g = CN.cfg.general; const est = CN.est;
+  const accountLogin = est.enlace_saas_privado === true;
   $('#cnSec').innerHTML = `<div class="card">
     <div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Seguridad y acceso</h3>
       <div class="desc">Quién puede abrir este panel y cuál es la dirección pública del Motor.</div></div></div>
-    ${g.token.configurada
+    ${accountLogin ? notice('ok', 'Tu acceso habitual se gestiona desde Mis negocios. No necesitas cambiar el token administrativo al usar otro dispositivo.') : g.token.configurada
       ? notice('ok', `El panel está protegido con un token (${esc(g.token.mascara)}).`)
       : notice('warn', 'No hay token: el panel solo abre desde este mismo computador. Crea uno para entrar desde el celular o desde otro equipo, y antes de publicar el Motor en internet.')}
     ${est.modo_nube ? `<div class="field"><span>Dirección HTTPS del servidor</span>${copyRow(g.url_publica)}</div>` : `<form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
       <div class="inline"><input name="url_publica" value="${esc(g.url_publica)}" placeholder="https://mi-motor.ejemplo.com"><button class="btn primary" type="submit">Guardar</button></div>
       <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>`}
-    <div class="row gap wrap" style="margin-top:6px">
+    ${accountLogin ? `<a class="btn primary" href="/saas/">Ir a Mis negocios</a>` : `<div class="row gap wrap" style="margin-top:6px">
       <button class="btn primary" id="tkGen">${ic('key', 14)} ${g.token.configurada ? 'Generar token nuevo' : 'Generar token de acceso'}</button>
       <button class="btn" id="tkSet">Definir mi propio token</button>
       ${g.token.configurada ? `<button class="btn danger" id="tkDel">Quitar token</button>` : ''}</div>
-    <div id="tkResult"></div></div>`;
+    <div id="tkResult"></div>`}</div>`;
 
   if ($('#urlForm')) $('#urlForm').onsubmit = async (e) => {
     e.preventDefault();
     try { await put('/api/ajustes/general', { url_publica: formData(e.target).url_publica.trim() }); toast('Dirección guardada.'); renderConexiones(); } catch (err) { toast(err.message, true); }
   };
+  if (accountLogin) return;
   const applyToken = async (token) => {
     await put('/api/ajustes/general', { token_admin: token });
     S.token = ''; localStorage.removeItem('ds_token'); connectEvents();

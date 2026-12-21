@@ -37,9 +37,10 @@
     <label class="field" id="loginTokenRow"><span>Token de administrador</span>
       <input id="tokenInput" name="panel_admin_access" type="password" placeholder="Token" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other">
     </label>
-    <button class="btn primary" type="submit">Entrar</button>
+    <button id="loginTokenSubmit" class="btn primary" type="submit">Entrar</button>
     <div id="loginError" class="error" role="status"></div>
-    <a id="loginSaas" class="btn hidden" href="/saas/">Entrar desde Mis negocios</a>
+    <a id="loginSaas" class="btn primary hidden" href="/saas/">Entrar a mi cuenta</a>
+    <button id="loginRecovery" class="btn hidden" type="button">Acceso de recuperación</button>
   </form>
 </div>
 

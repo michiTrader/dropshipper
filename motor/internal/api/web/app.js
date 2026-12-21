@@ -205,16 +205,30 @@ function showLogin(mode, msg, hasSaas = false) {
   $('#login').classList.remove('hidden');
   const help = $('#loginHelp');
   const row = $('#loginTokenRow');
-  if (mode === 'sin_token') {
+  const submit = $('#loginTokenSubmit');
+  const recovery = $('#loginRecovery');
+  recovery?.classList.toggle('hidden', !hasSaas || mode === 'sin_token');
+  submit?.classList.toggle('hidden', hasSaas || mode === 'sin_token');
+  if (hasSaas) {
+    row.classList.add('hidden');
+    help.textContent = 'Entra a tu cuenta de Dropshipper y abre tu negocio. No necesitas generar otro token.';
+  } else if (mode === 'sin_token') {
     row.classList.add('hidden');
     help.innerHTML = 'Por seguridad, mientras no exista un token de acceso el panel solo se abre desde el mismo computador donde corre el Motor. Abre el panel desde ese computador (dirección http://localhost), entra a Conexiones → Seguridad y acceso, crea el token y úsalo aquí.';
   } else {
     row.classList.remove('hidden');
-    help.textContent = hasSaas ? 'Inicia sesión desde Mis negocios o escribe el token de acceso del Motor.' : 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
+    help.textContent = 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
   }
-  $('#loginError').textContent = mode === 'invalido' ? (msg || '') : '';
+  $('#loginError').textContent = mode === 'invalido' && !hasSaas ? (msg || '') : '';
   hydrateIcons($('#login'));
 }
+$('#loginRecovery')?.addEventListener('click', () => {
+  $('#loginTokenRow').classList.remove('hidden');
+  $('#loginTokenSubmit').classList.remove('hidden');
+  $('#loginRecovery').classList.add('hidden');
+  $('#loginHelp').textContent = 'Usa el token administrativo únicamente para recuperar el acceso al Motor.';
+  $('#tokenInput').focus();
+});
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   S.token = $('#tokenInput').value.trim();

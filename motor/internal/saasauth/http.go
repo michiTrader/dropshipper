@@ -271,7 +271,11 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "no se pudo verificar la identidad")
 		return
 	}
-	u, err := s.registry.ResolveGoogleIdentity(r.Context(), identity.Subject, identity.Email, identity.Name)
+	u, err := s.resolveGoogleLogin(r.Context(), identity)
+	if errors.Is(err, tenancy.ErrNotFound) {
+		fail(w, 403, "Esta cuenta Google no está autorizada para Dropshipper.")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "no se pudo guardar la cuenta")
 		return

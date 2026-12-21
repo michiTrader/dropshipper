@@ -15,6 +15,13 @@ var schemaV8 string
 // pilot revokes all of its sessions, including those issued before key rotation.
 // It never associates a Google identity or a prior business automatically.
 func (r *Registry) PreparePilotOwner(ctx context.Context) (User, error) {
+	return r.PreparePilotOwnerForAuth(ctx, "")
+}
+
+// A nonempty fingerprint identifies an unchanged private Google policy.
+// On first use, policy changes, or fallback to legacy key-only mode, revoke
+// old sessions. Routine restarts of the same Google policy preserve them.
+func (r *Registry) PreparePilotOwnerForAuth(ctx context.Context, fingerprint string) (User, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return User{}, err
@@ -37,7 +44,17 @@ func (r *Registry) PreparePilotOwner(ctx context.Context) (User, error) {
 	} else if err != nil {
 		return User{}, err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE user_sessions SET revoked_at=max(created_at,?) WHERE user_id=? AND revoked_at IS NULL", time.Now().Unix(), u.ID); err != nil {
+	var previous string
+	err = tx.QueryRowContext(ctx, "SELECT fingerprint FROM saas_pilot_auth_policy WHERE singleton=1").Scan(&previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return User{}, err
+	}
+	if fingerprint == "" || previous != fingerprint {
+		if _, err = tx.ExecContext(ctx, "UPDATE user_sessions SET revoked_at=max(created_at,?) WHERE user_id=? AND revoked_at IS NULL", time.Now().Unix(), u.ID); err != nil {
+			return User{}, err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO saas_pilot_auth_policy(singleton,fingerprint) VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET fingerprint=excluded.fingerprint", fingerprint); err != nil {
 		return User{}, err
 	}
 	if err = tx.Commit(); err != nil {

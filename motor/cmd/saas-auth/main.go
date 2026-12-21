@@ -38,10 +38,16 @@ func run() error {
 	var service *saasauth.Server
 	pilotDigest := os.Getenv("SAAS_PILOT_KEY_SHA256")
 	googleID, googleSecret := os.Getenv("SAAS_GOOGLE_CLIENT_ID"), os.Getenv("SAAS_GOOGLE_CLIENT_SECRET")
-	if pilotDigest != "" {
-		if googleID != "" || googleSecret != "" {
-			return errors.New("configura un solo método de acceso")
-		}
+	ownerEmail, googleOnly := os.Getenv("SAAS_PILOT_GOOGLE_EMAIL"), os.Getenv("SAAS_PILOT_GOOGLE_ONLY")
+	if googleOnly != "" && googleOnly != "0" && googleOnly != "1" {
+		return errors.New("SAAS_PILOT_GOOGLE_ONLY inválido")
+	}
+	if ownerEmail != "" && (pilotDigest == "" || googleID == "" || googleSecret == "") ||
+		googleOnly == "1" && ownerEmail == "" ||
+		pilotDigest != "" && ownerEmail == "" && (googleID != "" || googleSecret != "") {
+		return errors.New("configuración de acceso privado Google incompleta")
+	}
+	if pilotDigest != "" && ownerEmail == "" {
 		service, err = saasauth.NewPilot(ctx, origin, registry, pilotDigest)
 	} else {
 		discoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -50,7 +56,11 @@ func run() error {
 		if e != nil {
 			return errors.New("no se pudo configurar Google OIDC")
 		}
-		service, err = saasauth.New(origin, registry, google)
+		if pilotDigest != "" {
+			service, err = saasauth.NewPilotGoogle(ctx, origin, registry, pilotDigest, google, ownerEmail, googleOnly != "1")
+		} else {
+			service, err = saasauth.New(origin, registry, google)
+		}
 	}
 	if err != nil {
 		return err

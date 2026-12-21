@@ -26,8 +26,9 @@
 <h1>Tu negocio, en un solo lugar</h1>
 <p>Inicia sesión para gestionar tus negocios y sus catálogos.</p>
 <a id="google-login" class="primary login-link" href="/auth/google/start" hidden>Continuar con Google</a>
+<button id="pilot-recovery" type="button" class="quiet" hidden>Usar clave de recuperación</button>
 <form id="pilot-login" method="post" hidden>
-<label>Clave de acceso privada<input name="clave" type="password" maxlength="64" minlength="64" pattern="[0-9a-f]{64}" autocomplete="current-password" required></label>
+<label>Clave de acceso privada<input name="clave" type="password" maxlength="128" autocomplete="current-password" required></label>
 <button class="primary" type="submit">Iniciar sesión</button>
 </form>
 </section>

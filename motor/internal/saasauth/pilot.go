@@ -16,11 +16,13 @@ import (
 )
 
 type pilotLogin struct {
-	owner    tenancy.User
-	verifier [sha256.Size]byte
-	mu       sync.Mutex
-	window   time.Time
-	failures int
+	owner       tenancy.User
+	googleEmail string
+	keyEnabled  bool
+	verifier    [sha256.Size]byte
+	mu          sync.Mutex
+	window      time.Time
+	failures    int
 }
 
 func hex64(s string) bool {
@@ -38,6 +40,10 @@ func hex64(s string) bool {
 // NewPilot accepts ONLY the SHA-256 digest of a 256-bit random hex access
 // key. It does not support user-chosen passwords, public signups, or Google.
 func NewPilot(ctx context.Context, origin string, registry *tenancy.Registry, verifier string) (*Server, error) {
+	return newPilot(ctx, origin, registry, verifier, "")
+}
+
+func newPilot(ctx context.Context, origin string, registry *tenancy.Registry, verifier, fingerprint string) (*Server, error) {
 	if err := ValidateOrigin(origin); err != nil {
 		return nil, err
 	}
@@ -48,11 +54,11 @@ func NewPilot(ctx context.Context, origin string, registry *tenancy.Registry, ve
 	if err != nil {
 		return nil, errors.New("configuración de acceso privado inválida")
 	}
-	owner, err := registry.PreparePilotOwner(ctx)
+	owner, err := registry.PreparePilotOwnerForAuth(ctx, fingerprint)
 	if err != nil {
 		return nil, err
 	}
-	p := &pilotLogin{owner: owner}
+	p := &pilotLogin{owner: owner, keyEnabled: true}
 	copy(p.verifier[:], decoded)
 	clear(decoded)
 	return &Server{origin: origin, registry: registry, pilot: p}, nil
@@ -60,7 +66,14 @@ func NewPilot(ctx context.Context, origin string, registry *tenancy.Registry, ve
 func (s *Server) authMethod(w http.ResponseWriter, r *http.Request) {
 	method := "google"
 	if s.pilot != nil {
-		method = "pilot"
+		switch {
+		case s.provider != nil && s.pilot.keyEnabled:
+			method = "google_pilot"
+		case s.provider != nil:
+			method = "google"
+		default:
+			method = "pilot"
+		}
 	}
 	sendJSON(w, 200, map[string]string{"metodo": method})
 }
@@ -79,7 +92,7 @@ func (p *pilotLogin) failure() bool {
 	return true
 }
 func (s *Server) loginPilot(w http.ResponseWriter, r *http.Request) {
-	if s.pilot == nil {
+	if s.pilot == nil || !s.pilot.keyEnabled {
 		fail(w, 404, "método no habilitado")
 		return
 	}
