@@ -15,8 +15,7 @@ import (
 type TestMotorReader func(context.Context) (store.TestMotorOverview, error)
 
 // ConfigureTestMotorReaders must be called before Handler is served. It
-// snapshots the provisioner's map. The production command does not call it;
-// the default is fail-closed. No general-purpose reverse proxy is provided.
+// snapshots the provisioner's map. The default is fail-closed; the private pilot may opt in explicitly. No general-purpose reverse proxy is provided.
 func (s *Server) ConfigureTestMotorReaders(readers map[string]TestMotorReader) error {
 	copyMap := make(map[string]TestMotorReader, len(readers))
 	for id, read := range readers {

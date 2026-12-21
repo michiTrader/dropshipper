@@ -32,7 +32,7 @@ func (s *Server) ConfigureTestMotorSockets(sockets map[string]string) error {
 
 // ConfigureTestMotorSupervisor accepts only an explicit set of reservations
 // from the trusted test harness. Membership checks still precede every access.
-// The caller owns supervisor shutdown; the production command never calls it.
+// The caller owns supervisor shutdown; the private pilot may opt in explicitly.
 func (s *Server) ConfigureTestMotorSupervisor(supervisor *motorpreview.Supervisor, ids []string) error {
 	if supervisor == nil || len(ids) > 8 {
 		return errors.New("supervisor de prueba inválido")

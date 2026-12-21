@@ -14,8 +14,8 @@ import (
 
 type TestPanelReader func(context.Context) (store.TestMotorPanel, error)
 
-// Only the trusted test harness can provide these readers. Nothing in the
-// production command enables this read-only synthetic panel.
+// Readers are provided only by the trusted test harness or explicit private
+// pilot configuration. This panel is read-only and synthetic.
 func (s *Server) ConfigureTestPanelReaders(readers map[string]TestPanelReader) error {
 	m := make(map[string]TestPanelReader, len(readers))
 	for id, read := range readers {

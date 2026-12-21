@@ -165,3 +165,28 @@ Run as a normal user from motor; no systemd changes:
 go test ./internal/store ./internal/saasauth ./internal/api -run 'TestSyntheticPanelSnapshot|TestScopedMotorPanel|TestCloudPanel|TestPanelServesWithoutEmojiShell' -count=1 -v
 DS_REQUIRE_UNIX_SOCKET=1 go test ./internal/saasauth -run '^TestManagedMotorRecovery$' -count=1 -v
 ```
+
+## Opt-in private pilot deployment
+
+The administrator may now opt in to the read-only synthetic panel through
+`SAAS_SYNTHETIC_WORKSPACES`, an explicit comma-separated list of at most eight
+workspace IDs owned by the private pilot. Google mode or external WhatsApp
+configuration cannot be combined with this mode. The server reserves worker
+IDs only for validated pilot-owned workspaces. It runs the fixed installed
+`/opt/dropshipper-auth/test-motor-worker` executable with a scrubbed environment
+and lazily opens an empty in-memory database per selected business. No real
+Motor data is imported. Restarting discards this scratch state; durable
+synthetic state remains covered by the separate supervisor tests.
+
+Build both executables and use `install-private-preview.sh` on the VPS from a
+terminal. It prompts for explicit test-business selection, backs up the private
+registry and binary while stopped, installs the two executables, restricts
+the SaaS unit to loopback and hides the existing legacy Motor directories.
+It verifies service and HTTPS status and rolls back on failure. Sign in again
+after restart and choose "Abrir Motor de pruebas" in the selected business.
+Verify the authenticated page in the browser; the installation checks alone
+do not test the lazy worker IPC.
+
+This is a trusted-code private pilot, not a tenant security boundary: workers
+still share the SaaS process UID. No live integrations, writes, customer data
+or production multi-tenant workers are authorized by this opt-in.

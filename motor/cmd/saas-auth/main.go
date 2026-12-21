@@ -55,6 +55,19 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Explicit administrator-only opt-in. Never mix this preview with live
+	// integrations or a Google account registry. Workers have synthetic data only.
+	if raw := os.Getenv("SAAS_SYNTHETIC_WORKSPACES"); raw != "" {
+		if pilotDigest == "" || os.Getenv("SAAS_WHATSAPP_KEY") != "" || os.Getenv("SAAS_WHATSAPP_GRAPH_VERSION") != "" ||
+			os.Getenv("SAAS_WHATSAPP_APP_SECRET") != "" || os.Getenv("SAAS_WHATSAPP_VERIFY_TOKEN") != "" {
+			return errors.New("la vista sintética requiere un piloto privado sin integraciones externas")
+		}
+		closePreview, e := configurePreview(ctx, service, raw)
+		if e != nil {
+			return e
+		}
+		defer closePreview()
+	}
 	// Optional pilot feature. Refuse incomplete configuration and never log secrets.
 	if encodedKey, version := os.Getenv("SAAS_WHATSAPP_KEY"), os.Getenv("SAAS_WHATSAPP_GRAPH_VERSION"); encodedKey != "" || version != "" {
 		key, e := base64.StdEncoding.Strict().DecodeString(encodedKey)
