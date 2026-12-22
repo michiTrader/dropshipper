@@ -139,24 +139,33 @@ def req(method, path, h):
     finally:
         c.close()
 
-status, cookie, _ = req("POST", "/api/acceso/desde-saas", dict(headers, **{"X-Dropshipper-Private-Bridge": env["DS_PRIVATE_BRIDGE_KEY"]}))
-assert status == 200, "sesión del Motor no disponible"
-c = SimpleCookie(); c.load(cookie)
-session = dict(headers, Cookie="ds_panel_session=" + c["ds_panel_session"].value)
-status, _, body = req("GET", "/api/estado", session)
+key_headers = dict(headers, **{"X-Dropshipper-Private-Bridge": env["DS_PRIVATE_BRIDGE_KEY"]})
+session = None
+team = False
+status, cookie, _ = req("POST", "/api/acceso/desde-saas", key_headers)
+if status == 200:
+    c = SimpleCookie(); c.load(cookie)
+    session = dict(headers, Cookie="ds_panel_session=" + c["ds_panel_session"].value)
+    status, _, body = req("GET", "/api/estado", session)
+else:
+    # Team access disables the independent bridge session on purpose; the
+    # bridge key still reads the state from loopback.
+    team = True
+    status, _, body = req("GET", "/api/estado", key_headers)
+assert status == 200, "no se pudo leer el estado del Motor (HTTP %d)" % status
 state = json.loads(body)
-assert status == 200, "estado no disponible"
 assert state.get("modo_manual_servidor") is False, "el servidor sigue forzando el modo manual"
 assert state.get("ia", {}).get("configurada") is True, "la IA no está configurada: Sofía no podría responder"
 assert state.get("whatsapp", {}).get("configurado") is True, "WhatsApp no está disponible: Sofía no podría enviar"
 automatic = state.get("modo_manual_nube") is False
 resumed = 0
-if automatic and paused:
+if automatic and paused and session is not None:
     status, _, body = req("POST", "/api/contactos/devolver-todos", session)
-    assert status == 200, "no se pudieron devolver los chats a la IA"
+    assert status == 200, "no se pudieron devolver los chats a la IA (HTTP %d)" % status
     resumed = json.loads(body).get("chats_devueltos", 0)
 print("MODO=" + ("automatico" if automatic else "manual"))
 print("DEVUELTOS=%d" % resumed)
+print("EQUIPO=" + ("si" if team else "no"))
 PY
 )
 mode=$(sed -n 's/^MODO=//p' <<< "$result")
@@ -170,6 +179,9 @@ success=1
 if [[ "$mode" == automatico ]]; then
   echo "Sofía responde sola a los mensajes de WhatsApp."
   if (( resumed > 0 )); then echo "Chats devueltos a la IA: $resumed."; fi
+  if (( paused > resumed )); then
+    echo "Quedan $(( paused - resumed )) chats en pausa. En Ajustes → Respuestas de la IA pulsa 'Devolver todos los chats a la IA'."
+  fi
   if (( pending > 0 )); then echo "Mensajes sin responder que Sofía atenderá: $pending."; fi
 else
   echo "El Motor quedó listo. Elige el modo en Ajustes → Respuestas de la IA."
