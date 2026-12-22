@@ -60,6 +60,8 @@
   function renderPersonalityProposal(bubble, proposal, epoch) {
     const before = { perfil: proposal.antes.perfil, ...proposal.antes.estilo, ...proposal.antes.situaciones };
     const after = { perfil: proposal.despues.perfil, ...proposal.despues.estilo, ...proposal.despues.situaciones };
+    const beforeInstr = proposal.antes.instrucciones || '';
+    const afterInstr = proposal.despues.instrucciones || '';
     const list = document.createElement('ul');
     list.style.paddingInlineStart = '1.2em';
     for (const key of Object.keys(preferenceLabels)) {
@@ -68,6 +70,16 @@
       item.textContent = preferenceLabels[key] + ': ' + (preferenceValues[before[key]] || 'Predeterminado')
         + ' → ' + (preferenceValues[after[key]] || 'Predeterminado');
       list.append(item);
+    }
+    const extra = document.createElement('div');
+    if (beforeInstr !== afterInstr) {
+      const label = document.createElement('p');
+      label.className = 'small muted';
+      label.textContent = afterInstr ? 'Instrucciones propias (quedarían así):' : 'Se quitan las instrucciones propias.';
+      const text = document.createElement('p');
+      text.style.whiteSpace = 'pre-wrap';
+      text.textContent = afterInstr;
+      extra.append(label, text);
     }
     const expiry = document.createElement('p');
     expiry.className = 'small muted';
@@ -84,7 +96,7 @@
     apply.textContent = 'Aplicar cambios';
     discard.textContent = 'Descartar';
     actions.append(apply, discard);
-    bubble.append(list, expiry, actions);
+    bubble.append(list, extra, expiry, actions);
     async function decide(confirmed) {
       if (sessionEpoch !== epoch || $('#app').classList.contains('hidden')) return;
       apply.disabled = discard.disabled = true;
@@ -99,6 +111,11 @@
           // Synchronize only the reviewed fields, preserving unsaved changes
           // elsewhere in the owner's settings form.
           const settingsForm = document.getElementById('ajForm');
+          const instrField = settingsForm?.elements.namedItem('persona_instrucciones');
+          if (instrField && beforeInstr !== afterInstr) {
+            instrField.value = afterInstr;
+            instrField.dispatchEvent(new Event('change', { bubbles: true }));
+          }
           for (const key of Object.keys(preferenceLabels)) {
             if (before[key] === after[key]) continue;
             const fieldName = key === 'perfil' ? 'persona_perfil'

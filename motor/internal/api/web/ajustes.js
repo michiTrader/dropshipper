@@ -88,6 +88,9 @@ async function renderAjustes() {
         </div>
         <details style="margin-top:12px"><summary>Personalizar forma de hablar</summary><div class="fgrid" style="margin-top:12px">${personaControls('estilo_', p.estilo, personaStyles)}</div></details>
         <details style="margin-top:12px"><summary>Configurar situaciones</summary><div class="fgrid" style="margin-top:12px">${personaControls('situacion_', p.situaciones, personaSituations)}</div></details>
+        <label class="field" style="margin-top:12px"><span>Instrucciones propias de atención</span>
+          <textarea name="persona_instrucciones" rows="5" maxlength="2000" placeholder="Escribe con tus palabras cómo quieres que atienda a tus clientes. Por ejemplo: cuando pregunten por un producto, envíales la foto.">${esc(p.instrucciones || '')}</textarea>
+          <small>Se aplican a las respuestas nuevas (máximo 2000 caracteres). No pueden cambiar las reglas fijas: reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona.</small></label>
         <details style="margin-top:12px"><summary>Ver ejemplos de respuesta</summary>
           <p class="small muted">Ejemplos ilustrativos de tus selecciones. No usan IA, no se envían a clientes ni crean pedidos.</p>
           <div id="personaExampleList" aria-live="polite"></div>
@@ -220,6 +223,7 @@ async function renderAjustes() {
       persona: { nombre: g.persona_nombre.trim(), rol: g.persona_rol.trim(), perfil: g.persona_perfil,
         estilo: Object.fromEntries(personaStyles.map(([key]) => [key, g['estilo_' + key] || ''])),
         situaciones: Object.fromEntries(personaSituations.map(([key]) => [key, g['situacion_' + key] || ''])),
+        instrucciones: (g.persona_instrucciones || '').trim(),
       },
       autonomia: { auto_aprobar_pedidos: !manual && ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },

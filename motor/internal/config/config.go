@@ -123,6 +123,10 @@ type Persona struct {
 	Perfil      string            `yaml:"perfil" json:"perfil"`
 	Estilo      PersonaStyle      `yaml:"estilo" json:"estilo"`
 	Situaciones PersonaSituations `yaml:"situaciones" json:"situaciones"`
+	// Instrucciones: the owner's own customer-service instructions, in their
+	// own words. They reach the model as a delimited block that stays
+	// subordinate to the system rules and can never replace them.
+	Instrucciones string `yaml:"instrucciones" json:"instrucciones"`
 }
 
 // Pagos configures how advance payments are collected.
@@ -438,6 +442,7 @@ func (n *Negocio) ApplyDefaults() {
 	if n.Persona.Rol == "" {
 		n.Persona.Rol = "asesora de ventas"
 	}
+	n.Persona.Instrucciones = NormalizeInstrucciones(n.Persona.Instrucciones)
 	if n.Pagos.Metodo == "" {
 		n.Pagos.Metodo = "manual"
 	}
