@@ -617,7 +617,9 @@ func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error
 
 // ResumeRealChats hands every paused real chat back to the AI. It runs when
 // the owner switches to automatic replies, so no chat stays silently waiting
-// for a draft. It returns how many chats were resumed.
+// for a draft. It never answers an old conversation out of the blue: pending
+// replies are picked up by the regular sweep, which respects the reply window.
+// It returns how many chats were resumed.
 func (e *Engine) ResumeRealChats(ctx context.Context) int {
 	if e.Manual() {
 		return 0
@@ -629,10 +631,12 @@ func (e *Engine) ResumeRealChats(ctx context.Context) int {
 	}
 	n := 0
 	for _, c := range contacts {
-		if err := e.SetPaused(ctx, c.Phone, false); err != nil {
+		if err := e.Store.SetAIPaused(ctx, c.Phone, false); err != nil {
 			e.Log.Printf("devolver el chat a la IA: %v", err)
 			continue
 		}
+		e.Store.Audit(ctx, c.Phone, "dueno", "ia_reanudada", "")
+		e.Events.Publish(Event{Type: "contacto", Phone: c.Phone})
 		n++
 	}
 	return n

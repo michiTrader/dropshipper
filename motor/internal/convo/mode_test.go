@@ -63,3 +63,40 @@ func TestReplyModeFollowsBusinessSetting(t *testing.T) {
 		t.Fatalf("startup guard resumed chats: %d", got)
 	}
 }
+
+// Handing many chats back at once must not answer old conversations out of
+// the blue: only the regular sweep resumes pending replies, inside the window.
+func TestResumeRealChatsLeavesOldMessagesAlone(t *testing.T) {
+	r := newRig(t, manualNegocio())
+	ctx := t.Context()
+	r.eng.WA = &testWhatsApp{}
+	r.eng.Debounce = time.Hour
+	r.eng.ReplyWindow = func() time.Duration { return 24 * time.Hour }
+	const phone = "573001112233"
+	if _, err := r.st.EnsureContact(ctx, phone, "Cliente", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.SetPaused(ctx, phone, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.HandleInbound(ctx, Inbound{Phone: phone, Text: "Hola", WAID: "old-1", At: time.Now().Add(-72 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.eng.timers) != 0 {
+		t.Fatal("a paused chat must not schedule an answer")
+	}
+	if got := r.eng.ResumeRealChats(ctx); got != 1 {
+		t.Fatalf("paused chat not returned to the AI: %d", got)
+	}
+	if len(r.eng.timers) != 0 {
+		t.Fatal("handing the chat back answered an old conversation")
+	}
+	r.eng.resumePendingReplies(ctx)
+	if len(r.eng.timers) != 0 {
+		t.Fatal("the reply window must skip a message older than 24 hours")
+	}
+	c, err := r.st.GetContact(ctx, phone)
+	if err != nil || c.AIPaused {
+		t.Fatalf("chat still paused: %+v %v", c, err)
+	}
+}

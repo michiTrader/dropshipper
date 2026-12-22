@@ -107,7 +107,7 @@ async function renderAjustes() {
             <option value="manual" ${manual ? 'selected' : ''}>Manual asistido: revisas cada respuesta</option>
           </select><small>${forzado ? 'Este servidor está en modo manual asistido. El modo se cambia desde el servidor.' : 'El cambio se aplica de inmediato, sin reiniciar. Al pasar a automático, los chats que estaban en pausa vuelven a la IA.'}</small></label>
         </div>
-        ${forzado ? '' : '<div style="margin-top:12px"><button type="button" class="btn small" id="devolverTodos">Devolver todos los chats a la IA</button><p class="small muted">Úsalo si tomaste chats y quieres que Sofía vuelva a atenderlos.</p></div>'}
+        ${forzado ? '' : '<div style="margin-top:12px"><button type="button" class="btn small" id="devolverTodos">Devolver todos los chats a la IA</button><p class="small muted">Úsalo si tomaste chats y quieres que Sofía vuelva a atenderlos. No responde a las conversaciones antiguas: solo a los mensajes de las últimas 24 horas.</p></div>'}
       </div>
 
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc" id="autonomiaDesc">${manual ? 'Modo manual asistido: revisas las respuestas y los pedidos antes de enviarlos.' : 'Configura las reglas de aprobación de pedidos.'}</div></div></div>
@@ -179,7 +179,7 @@ async function renderAjustes() {
   applyModo();
   const devolver = $('#devolverTodos');
   if (devolver) devolver.onclick = () => {
-    if (!confirm('¿Devolver todos los chats a la IA? Sofía volverá a responder en los chats donde habías tomado el control.')) return;
+    if (!confirm('¿Devolver todos los chats a la IA? Sofía volverá a atender los chats donde habías tomado el control. Solo responderá los mensajes de las últimas 24 horas; las conversaciones antiguas no se responden.')) return;
     return busy(devolver, async () => {
       try {
         const res = await post('/api/contactos/devolver-todos', {});
