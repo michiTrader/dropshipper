@@ -43,7 +43,9 @@ func (c *cli) apiServer() (*api.Server, error) {
 		},
 		Origin: func() (string, string) { d := h.Settings().Dropi; return d.OriginDept, d.OriginCity },
 	}
-	return &api.Server{Settings: c.set, Hub: h, Store: c.st, Catalog: c.cat, Zones: zones, Shipping: ship}, nil
+	srv := &api.Server{Settings: c.set, Hub: h, Store: c.st, Catalog: c.cat, Zones: zones, Shipping: ship}
+	_ = srv.RestoreZones(context.Background())
+	return srv, nil
 }
 
 func modeLabel(sandbox bool) string {

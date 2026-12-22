@@ -181,6 +181,9 @@ func serve(dir string, lg *log.Logger) error {
 		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
 		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, PrivatePilotBridgeKey: bridgeKey, TeamAccess: teamAccess, Log: lg, Started: time.Now().UTC(),
 	}
+	if err := srv.RestoreZones(context.Background()); err != nil {
+		lg.Printf("reglas de zona guardadas no válidas: %v", err)
+	}
 	sv.AfterAutoApproval = srv.ShipAutoApproved
 
 	h.Web.SetHandlers(

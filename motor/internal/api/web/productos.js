@@ -569,7 +569,7 @@ function openZone(products) {
         <dl class="kv"><dt>Motivo</dt><dd>${esc(d.motivo)}</dd><dt>Anticipo</dt><dd>${cop(d.anticipo)}</dd><dt>Contraentrega</dt><dd>${cop(d.contraentrega)}</dd>
         <dt>Transportadoras</dt><dd>${esc((d.transportadoras_sugeridas || []).join(', '))}</dd>
         <dt>Le dirá al cliente</dt><dd class="small">${esc(d.explicacion_cliente)}</dd></dl>
-        <p class="small muted">Las reglas de zonas están en <code>motor/knowledge/zonas.yaml</code>.</p></div>`;
+        <p class="small muted">Las reglas de zonas se editan en Ajustes → Zonas y pagos.</p></div>`;
     } catch (err) { toast(err.message, true); }
   };
 }

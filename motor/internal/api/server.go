@@ -22,6 +22,7 @@ import (
 	webassets "github.com/michiTrader/dropshipper/motor/internal/api/web"
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
+	"github.com/michiTrader/dropshipper/motor/internal/geo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/pilotbridge"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
@@ -57,6 +58,7 @@ type Server struct {
 	logins      mcpLogins // Dropi logins in progress
 	dropkiller  dropkillerConnection
 	chatAvatars sync.Map // cache of supplier image URLs by exact product reference
+	zonesMu     sync.Mutex // serialises zone rule edits from the panel
 }
 
 // Handler builds the HTTP routes.
@@ -123,6 +125,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/simulador/mensaje", s.simMessage)
 	api.HandleFunc("DELETE /api/simulador/{phone}", s.simReset)
 	api.HandleFunc("POST /api/zonas/consultar", s.zoneQuery)
+	api.HandleFunc("GET /api/zonas", s.getZones)
+	api.HandleFunc("PUT /api/zonas", s.putZones)
+	api.HandleFunc("POST /api/zonas/deshacer", s.undoZones)
 	api.HandleFunc("GET /media/{file}", s.media)
 	mux.Handle("/api/", s.auth(api))
 	mux.Handle("/media/", s.auth(api))
@@ -783,6 +788,13 @@ func (s *Server) zoneQuery(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
+	}
+	// The panel tester may only type the city: deduce the department the same
+	// way the order flow does, unless the name exists in several departments.
+	if strings.TrimSpace(in.Departamento) == "" && strings.TrimSpace(in.Ciudad) != "" && !geo.Ambiguous(in.Ciudad) {
+		if m, ok := geo.Find("", in.Ciudad); ok {
+			in.Departamento, in.Ciudad = m.Department, m.Name
+		}
 	}
 	if in.Total <= 0 {
 		p := s.Catalog.Default()

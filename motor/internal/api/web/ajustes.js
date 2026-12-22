@@ -70,7 +70,7 @@ function refreshPersonaExamples(form) {
 }
 
 async function renderAjustes() {
-  const [cfg, status] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
+  const [cfg, status, zonas] = await Promise.all([api('/api/ajustes'), api('/api/estado'), api('/api/zonas')]);
   const manual = status.modo_manual_nube === true;
   const forzado = status.modo_manual_servidor === true;
   const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {}; const pe = n.pedidos || {};
@@ -184,6 +184,9 @@ async function renderAjustes() {
 
       <div class="form-actions" style="position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:8px"><span class="spacer"></span><button class="btn primary" type="submit">Guardar ajustes</button></div>
     </form>
+    <div class="card" style="margin-top:16px" id="zonasCard"><div class="card-head"><span class="ico">${ic('box', 18)}</span><div><h3>Zonas y pagos</h3><div class="desc">Decide cómo paga el cliente según el destino: contraentrega o anticipo. Los cambios se aplican al instante, sin reiniciar, y se pueden deshacer.</div></div></div>
+      <div id="zonasEditor">Cargando reglas de zona…</div>
+    </div>
     <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('sun', 18)}</span><div><h3>Apariencia</h3><div class="desc">Elige el tema del panel. Se recuerda en este dispositivo.</div></div></div>
       <div class="themes" id="themeOpts">${[['light', 'Claro', 'Fondo blanco, ideal de día', 'sun'], ['dark', 'Oscuro', 'Descansa la vista de noche', 'moon'], ['auto', 'Automático', 'Sigue el tema de tu equipo', 'monitor']]
         .map(([k, t, d2, i]) => `<button type="button" class="themeopt ${Theme.mode() === k ? 'sel' : ''}" data-theme="${k}">${ic(i, 20)}<div><b>${t}</b><span>${d2}</span></div></button>`).join('')}</div></div>
@@ -193,6 +196,7 @@ async function renderAjustes() {
 
   const settingsForm = $('#ajForm');
   refreshPersonaExamples(settingsForm);
+  renderZonasEditor(zonas);
   const pedidosPreview = $('#pedidosPreviewMsg');
   const pedidosAuto = $('#pedidosPreviewAuto');
   const pedidosNote = $('#pedidosPreviewNote');
@@ -318,6 +322,140 @@ async function renderAjustes() {
     });
   };
 
+}
+
+// ---------- zonas y pagos (se guardan aparte del formulario de ajustes) ----------
+const ZONE_LEVELS = [['normal', 'Normal (contraentrega)'], ['lejano', 'Lejano'], ['dificil_acceso', 'Difícil acceso'], ['zona_roja', 'Zona roja']];
+const ZONE_PAYS = [['contraentrega', 'Contraentrega'], ['anticipo_parcial', 'Anticipo parcial'], ['anticipado_total', 'Anticipado total']];
+const zoneOptions = (pairs, current) => pairs.map(([k, l]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${l}</option>`).join('');
+const zoneLevelName = (k) => (ZONE_LEVELS.find(([key]) => key === k) || [k, k])[1];
+const zonePayName = (k) => (ZONE_PAYS.find(([key]) => key === k) || [k, k])[1];
+
+function renderZonasEditor(z) {
+  const box = $('#zonasEditor');
+  if (!box || !z) return;
+  const doc = z.config || {};
+  const pol = doc.politicas || {};
+  const depts = doc.departamentos || {};
+  const deptNames = Object.keys(depts);
+  const trs = doc.transportadoras || {};
+  const levelOpts = (cur) => zoneOptions(ZONE_LEVELS.map(([k, l]) => [k, l.split(' (')[0]]), cur);
+  const deptOpts = (cur) => deptNames.map((n) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  box.innerHTML = `
+    <div class="fgrid">
+      <label class="field"><span>Si el departamento no está en la lista</span><select id="zPorDefecto">${levelOpts(doc.por_defecto || 'lejano')}</select><small>Se aplica ese nivel. Nunca es contraentrega por defecto.</small></label>
+    </div>
+    <h4 style="margin:16px 0 6px">Política de pago por nivel</h4>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Nivel</th><th>Pago</th><th>Anticipo (%)</th><th>Mínimo (COP)</th><th>Transportadoras sugeridas</th><th>Lo que se le dice al cliente</th></tr></thead><tbody>
+    ${ZONE_LEVELS.map(([lvl, label]) => {
+      const p = pol[lvl] || {};
+      return `<tr><td><b>${esc(label)}</b></td>
+        <td><select data-zpol="${lvl}" data-zfield="pago">${zoneOptions(ZONE_PAYS, p.pago || 'anticipo_parcial')}</select></td>
+        <td><input data-zpol="${lvl}" data-zfield="anticipo_porcentaje" type="number" min="0" max="100" step="1" value="${Math.round((Number(p.anticipo_porcentaje) || 0) * 100)}" style="width:72px"></td>
+        <td><input data-zpol="${lvl}" data-zfield="anticipo_minimo" type="number" min="0" step="1000" value="${Number(p.anticipo_minimo) || 0}" style="width:110px"></td>
+        <td><input data-ztr="${lvl}" type="text" value="${esc((trs[lvl] || []).join(', '))}" placeholder="Coordinadora, Envía"></td>
+        <td><input data-zpol="${lvl}" data-zfield="explicacion_cliente" type="text" value="${esc(p.explicacion_cliente || '')}"></td></tr>`;
+    }).join('')}
+    </tbody></table></div>
+    <h4 style="margin:16px 0 6px">Riesgo por departamento</h4>
+    <div class="fgrid c3">${deptNames.map((name) => `<label class="field"><span>${esc(name)}</span><select data-zdept="${esc(name)}">${levelOpts(depts[name].riesgo)}</select></label>`).join('')}</div>
+    <h4 style="margin:16px 0 6px">Excepciones por ciudad</h4>
+    <div id="zExcepciones"></div>
+    <button type="button" class="btn small" id="zAddEx">Añadir excepción</button>
+    <h4 style="margin:16px 0 6px">Barrios con regla propia</h4>
+    <div id="zBarrios"></div>
+    <button type="button" class="btn small" id="zAddBar">Añadir barrio</button>
+    <div style="margin-top:16px;background:var(--inset);border-radius:16px;padding:14px"><h4 style="margin:0 0 8px">Probar: ¿cómo paga una ciudad?</h4>
+      <div class="fgrid c3">
+        <label class="field"><span>Departamento (opcional)</span><input id="zTestDept" type="text" placeholder="Antioquia"></label>
+        <label class="field"><span>Ciudad o municipio</span><input id="zTestCity" type="text" placeholder="Medellín"></label>
+        <label class="field"><span>Barrio (opcional)</span><input id="zTestHood" type="text" placeholder="Laureles"></label>
+      </div>
+      <button type="button" class="btn small" id="zTestBtn">Consultar</button>
+      <div id="zTestResult"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <button type="button" class="btn primary small" id="zSave">Guardar zonas</button>
+      <button type="button" class="btn small" id="zUndo" ${z.puede_deshacer ? '' : 'hidden'}>Deshacer último cambio</button>
+    </div>`;
+  const exBox = $('#zExcepciones'), barBox = $('#zBarrios');
+  const addEx = (dept, ciudad, riesgo) => {
+    const row = document.createElement('div');
+    row.dataset.zrow = 'ex';
+    row.className = 'inline';
+    row.style.marginBottom = '6px';
+    row.innerHTML = `<select data-zx="dept">${deptOpts(dept || deptNames[0] || '')}</select><input data-zx="ciudad" value="${esc(ciudad || '')}" placeholder="Ciudad o municipio"><select data-zx="riesgo">${levelOpts(riesgo || 'lejano')}</select><button type="button" class="btn small" data-zdel>Quitar</button>`;
+    row.querySelector('[data-zdel]').onclick = () => row.remove();
+    exBox.append(row);
+  };
+  const addBar = (ciudad, barrio, riesgo) => {
+    const row = document.createElement('div');
+    row.dataset.zrow = 'bar';
+    row.className = 'inline';
+    row.style.marginBottom = '6px';
+    row.innerHTML = `<input data-zb="ciudad" value="${esc(ciudad || '')}" placeholder="Ciudad"><input data-zb="barrio" value="${esc(barrio || '')}" placeholder="Barrio o sector"><select data-zb="riesgo">${levelOpts(riesgo || 'zona_roja')}</select><button type="button" class="btn small" data-zdel>Quitar</button>`;
+    row.querySelector('[data-zdel]').onclick = () => row.remove();
+    barBox.append(row);
+  };
+  for (const [name, d] of Object.entries(depts)) for (const [ciudad, riesgo] of Object.entries(d.ciudades || {})) addEx(name, ciudad, riesgo);
+  for (const [k, riesgo] of Object.entries(doc.barrios || {})) { const [ciudad, barrio] = k.split('|'); addBar(ciudad || '', barrio || '', riesgo); }
+  $('#zAddEx').onclick = () => addEx('', '', 'lejano');
+  $('#zAddBar').onclick = () => addBar('', '', 'zona_roja');
+  const collect = () => {
+    const out = { por_defecto: $('#zPorDefecto').value, politicas: {}, transportadoras: {}, departamentos: {}, barrios: {} };
+    document.querySelectorAll('[data-zdept]').forEach((el) => { out.departamentos[el.dataset.zdept] = { riesgo: el.value, ciudades: {} }; });
+    document.querySelectorAll('[data-zpol]').forEach((el) => {
+      const lvl = el.dataset.zpol, f = el.dataset.zfield;
+      out.politicas[lvl] = out.politicas[lvl] || {};
+      if (f === 'anticipo_porcentaje') out.politicas[lvl][f] = (Number(el.value) || 0) / 100;
+      else if (f === 'anticipo_minimo') out.politicas[lvl][f] = Number(el.value) || 0;
+      else out.politicas[lvl][f] = el.value;
+    });
+    document.querySelectorAll('[data-ztr]').forEach((el) => {
+      out.transportadoras[el.dataset.ztr] = el.value.split(',').map((s) => s.trim()).filter(Boolean);
+    });
+    exBox.querySelectorAll('[data-zrow]').forEach((row) => {
+      const dept = row.querySelector('[data-zx="dept"]').value;
+      const ciudad = row.querySelector('[data-zx="ciudad"]').value.trim();
+      const riesgo = row.querySelector('[data-zx="riesgo"]').value;
+      if (!dept || !ciudad) return;
+      if (!out.departamentos[dept]) out.departamentos[dept] = { riesgo: 'lejano', ciudades: {} };
+      out.departamentos[dept].ciudades[ciudad] = riesgo;
+    });
+    barBox.querySelectorAll('[data-zrow]').forEach((row) => {
+      const ciudad = row.querySelector('[data-zb="ciudad"]').value.trim();
+      const barrio = row.querySelector('[data-zb="barrio"]').value.trim();
+      if (!ciudad || !barrio) return;
+      out.barrios[ciudad + '|' + barrio] = row.querySelector('[data-zb="riesgo"]').value;
+    });
+    return out;
+  };
+  $('#zTestBtn').onclick = async () => {
+    const body = { departamento: $('#zTestDept').value.trim(), ciudad: $('#zTestCity').value.trim(), barrio: $('#zTestHood').value.trim() };
+    if (!body.ciudad) { toast('Escribe una ciudad para probar.', true); return; }
+    try {
+      const d = await post('/api/zonas/consultar', body);
+      const carriers = (d.transportadoras_sugeridas || []).join(', ') || 'Sin transportadoras sugeridas';
+      $('#zTestResult').innerHTML = `<div class="notice info" style="margin-top:10px"><div>${esc(zoneLevelName(d.riesgo))} · ${esc(zonePayName(d.politica_pago))}${d.zona_reconocida ? '' : ' · zona no reconocida'}<br>Anticipo: ${cop(d.anticipo)} · Contraentrega: ${cop(d.contraentrega)}<br>${esc(d.motivo)}<br>Transportadoras: ${esc(carriers)}<br><span class="small muted">Le dirá al cliente: ${esc(d.explicacion_cliente || '')}</span></div></div>`;
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#zSave').onclick = () => busy($('#zSave'), async () => {
+    try {
+      await put('/api/zonas', collect());
+      toast('Zonas y pagos guardados. Se aplican de inmediato.');
+      renderZonasEditor(await api('/api/zonas'));
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#zUndo').onclick = () => {
+    if (!confirm('¿Deshacer el último cambio de zonas y pagos?')) return;
+    return busy($('#zUndo'), async () => {
+      try {
+        await post('/api/zonas/deshacer', {});
+        toast('Cambio deshecho.');
+        renderZonasEditor(await api('/api/zonas'));
+      } catch (err) { toast(err.message, true); }
+    });
+  };
 }
 
 Object.assign(window, { renderAjustes });
