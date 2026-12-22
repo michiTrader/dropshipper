@@ -53,12 +53,26 @@ echo "Verificación correcta. Cambiando el modo y reiniciando el Motor..."
 
 # Read-only report: what the automatic mode does as soon as the Motor restarts.
 report=$(python3 - "$data/dropshipper.db" <<'PY'
-import json, sqlite3, sys
+import json, re, sqlite3, sys
 from datetime import datetime, timedelta, timezone
 
+# Timestamps come from SQLite and may be RFC 3339 or Go's own layout
+# ("2026-12-12 17:24:15 +0000 UTC"). An unreadable value is skipped: this
+# count is only a report and must never block the installation.
+STAMP = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?(?:\s+\S+)?$")
+
 def parse(value):
-    d = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    m = STAMP.match(value.strip())
+    if not m:
+        return None
+    year, month, day, hour, minute, second, zone = m.groups()
+    if zone in (None, "Z"):
+        tz = timezone.utc
+    else:
+        sign = 1 if zone[0] == "+" else -1
+        digits = zone[1:].replace(":", "")
+        tz = timezone(sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:])))
+    return datetime(int(year), int(month), int(day), int(hour), int(minute), int(second), tzinfo=tz)
 
 with sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True) as c:
     rows = dict(c.execute("SELECT key, value FROM settings WHERE key IN ('negocio','ngrok')"))
@@ -75,7 +89,8 @@ with sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True) as c:
           AND m.id > COALESCE((SELECT max(CASE WHEN reply_to_id > 0 THEN reply_to_id ELSE id END) FROM messages WHERE phone = c.phone
             AND ((direction = 'out' AND status IN ('enviado','sent','delivered','read','simulado') AND (sender <> 'sistema' OR reply_to_id > 0))
               OR (direction = 'out' AND kind IN ('video','image') AND status = 'failed' AND wa_id <> '' AND reply_to_id > 0))), 0)"""):
-        if last_inbound and parse(last_inbound) > datetime.now(timezone.utc) - timedelta(hours=24):
+        when = parse(last_inbound) if last_inbound else None
+        if when and when > datetime.now(timezone.utc) - timedelta(hours=24):
             pending += 1
 print(f"{paused} {pending}")
 PY
