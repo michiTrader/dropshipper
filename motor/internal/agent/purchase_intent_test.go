@@ -122,6 +122,27 @@ func TestPurchaseIntentAcceptsPoliteOrdersAndTypoConfirmations(t *testing.T) {
 	}
 }
 
+// The engine only blocks messages that are evidently not a purchase. Any
+// clear acceptance in the customer's own words is left to the model.
+func TestClearlyNotBuyingOnlyBlocksEvidentQuestionsAndRefusals(t *testing.T) {
+	products := []catalog.Product{{SKU: "HELI", Name: "Helicóptero volador inteligente"}}
+	blocked := []string{
+		"¿Cuánto vale?", "¿Qué precio tiene?", "Hola, info de las gomitas", "quiero información",
+		"mándame una foto", "no quiero comprar todavía", "mejor no", "hola", "gracias", "¿Cuánto demora el envío?",
+	}
+	for _, body := range blocked {
+		if !clearlyNotBuying([]store.Message{{Direction: store.DirIn, Sender: store.SenderCustomer, Body: body}}, products) {
+			t.Errorf("%q: debía quedar bloqueado", body)
+		}
+	}
+	allowed := []string{"listo, mándelo pues", "dele el azul porfa", "me lo envía por favor", "te confirmo si", "si, hágale", "quiero dos"}
+	for _, body := range allowed {
+		if clearlyNotBuying([]store.Message{{Direction: store.DirIn, Sender: store.SenderCustomer, Body: body}}, products) {
+			t.Errorf("%q: no debía bloquearse; decide la IA", body)
+		}
+	}
+}
+
 func TestPrematureDataRequestAllowsOnlyNecessaryMunicipality(t *testing.T) {
 	if !prematureDataRequest("¿Me compartes tu correo y teléfono?", "cuanto vale") {
 		t.Fatal("no detecta datos personales")

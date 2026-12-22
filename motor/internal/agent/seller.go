@@ -170,6 +170,10 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		}
 	}
 	ready := purchaseIntent(history, products)
+	// The engine does not need a list of positive phrases: the model understands
+	// natural language. It only blocks the order when the latest turn is
+	// evidently an information question, a refusal or small talk.
+	blocked := !ready && clearlyNotBuying(history, products)
 	if ready && quoteProduct.SKU != "" && acceptedPurchaseQuestion(history, turn) && !customerSaidYesToSummary(history) {
 		if order, err := s.Store.OpenOrderFor(ctx, phone); errors.Is(err, store.ErrNotFound) || (err == nil && order.Status == store.OrderDraft && order.Address == "") {
 			if n.Pedidos.Formato == config.PedidoFormatoPasos {
@@ -219,8 +223,10 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 	msgs := []llm.Message{{Role: "system", Content: s.systemPrompt(ctx, contact, n)}}
 	if ready {
 		msgs[0].Content += "\n" + n.Pedidos.ReadyPrompt()
-	} else {
+	} else if blocked {
 		msgs[0].Content += "\nETAPA DE INFORMACIÓN: el cliente todavía NO ha confirmado que quiere comprar. No pidas correo, teléfono, nombre completo, dirección, barrio ni ubicación personal y no abras un pedido. Responde su consulta; cuando sea natural pregunta si desea realizar el pedido. Solo pregunta municipio si el cliente pide una consulta de envío que depende de ese destino."
+	} else {
+		msgs[0].Content += "\nEl cliente puede estar aceptando el pedido con sus propias palabras. Si en sus mensajes acepta de forma clara y natural, aunque no use las palabras exactas, llama guardar_datos_pedido con lo que ya sepas y pide en un solo mensaje los datos que falten. Si solo es interés o una consulta, respóndela con calidez y no pidas datos personales."
 	}
 	msgs[0].Content += "\nNo confundas precios en COP, promociones ni cantidades sugeridas en nuestros mensajes con unidades solicitadas por el cliente. Solo cotiza cantidades que el cliente haya pedido o confirmado explícitamente; si pide información general, presenta las ofertas del catálogo sin asignarle una cantidad."
 	msgs[0].Content += "\nNo inventes ni apliques descuentos adicionales. Si el motor concedió una rebaja autorizada conserva su precio final para ese producto y cantidad. Si el cliente insiste, mantén ese importe. Ante una expresión de desconfianza o negativa a compartir datos, discúlpate, aclara que no necesita darlos para consultar y que puede elegir cualquier dirección de entrega después de aceptar comprar. No pidas datos de inmediato ni insistas con el cierre."
@@ -325,7 +331,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 			}
 		}
 		if len(m.ToolCalls) == 0 {
-			if !ready && prematureDataRequest(m.Content, customerTurnText(history)) {
+			if blocked && prematureDataRequest(m.Content, customerTurnText(history)) {
 				if round < MaxToolRounds && nudges < 2 {
 					nudges++
 					msgs = append(msgs, llm.Message{Role: "assistant", Content: m.Content}, llm.Message{Role: "user", Content: "[Aviso interno] Retira la solicitud de datos personales. Conserva los datos útiles de tu respuesta y resuelve la duda. Solo pregunta si desea realizar el pedido cuando sea natural."})
@@ -349,7 +355,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 				var usage llm.Usage
 				original := m.Content
 				m.Content, usage = s.tightenReply(ctx, msgs, m.Content, wordTarget)
-				if !ready && prematureDataRequest(m.Content, customerTurnText(history)) {
+				if blocked && prematureDataRequest(m.Content, customerTurnText(history)) {
 					m.Content = original
 				}
 				out.Usage.PromptTokens += usage.PromptTokens
@@ -362,7 +368,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		msgs = append(msgs, llm.Message{Role: "assistant", Content: m.Content, ToolCalls: m.ToolCalls})
 		for _, call := range m.ToolCalls {
 			var result string
-			if !ready && (call.Function.Name == "guardar_datos_pedido" || (call.Function.Name == "confirmar_pedido" && !customerSaidYesToSummary(history))) {
+			if blocked && (call.Function.Name == "guardar_datos_pedido" || (call.Function.Name == "confirmar_pedido" && !customerSaidYesToSummary(history))) {
 				result = toJSON(map[string]any{"ok": false, "error": "El cliente aún no confirmó que quiere comprar. No registres ni solicites datos personales. Responde su consulta y espera su decisión."})
 				// Do not put the prematurely collected personal data in the audit.
 				s.Store.Audit(ctx, phone, "sistema", "pedido_prematuro_bloqueado", "sin intención explícita de compra")

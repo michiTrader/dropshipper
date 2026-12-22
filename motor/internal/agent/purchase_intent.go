@@ -50,6 +50,46 @@ func affirmativeReply(text string) bool {
 	return affirmativeStart.MatchString(text) || alreadyConfirmed.MatchString(text)
 }
 
+
+var (
+	// A turn that is only a greeting, a thank-you or a filler word.
+	smallTalkOnly = regexp.MustCompile("^(?:hola(?: de nuevo)?|buenas(?: tardes| noches)?|buenos dias|buen dia|gracias|muchas gracias|mil gracias|ok(?:ay)?|listo|perfecto|genial|jaja+|jeje+|jiji+|de acuerdo|entendido|vale|bueno|mmm+|ah|oh)$")
+	// A question about the product, its availability or how it works.
+	infoRequest = regexp.MustCompile("\\b(?:informacion|info|detalles|caracteristicas|especificaciones|medidas|tamano|ingredientes|modo de uso|como funciona|que hace|disponible|disponibles|hay stock|tienen stock|cuanto demora|cuanto tarda|cuando llega|como se paga|formas de pago|medios de pago)\\b")
+)
+
+// clearlyNotBuying reports a customer turn that is evidently not an
+// acceptance: an explicit refusal or doubt, a price, shipping or information
+// question, a media request, or just a greeting.
+//
+// It is the only thing the engine checks before letting the seller agent save
+// an order. Any other turn is left to the model, which understands natural
+// language: the engine no longer needs a list of positive phrases to believe
+// that a customer accepted, because customers speak in their own words.
+func clearlyNotBuying(history []store.Message, products []catalog.Product) bool {
+	turn := productWords(customerTurnText(history))
+	if turn == "" {
+		return true
+	}
+	if purchasePause.MatchString(turn) || privacyObjection.MatchString(turn) {
+		return true
+	}
+	// A clear order in any wording is never "not buying".
+	if purchaseCommitment.MatchString(turn) || (!mediaAsk.MatchString(turn) && (sendQuantityAsk.MatchString(turn) || wantQuantityAsk.MatchString(turn))) {
+		return false
+	}
+	if smallTalkOnly.MatchString(turn) {
+		return true
+	}
+	if mediaAsk.MatchString(turn) || priceQuestion.MatchString(turn) || shippingInquiry.MatchString(turn) || infoRequest.MatchString(turn) {
+		return true
+	}
+	if hesitation.MatchString(turn) {
+		return true
+	}
+	return false
+}
+
 func purchaseIntent(history []store.Message, products []catalog.Product) bool {
 	for i := len(history) - 1; i >= 0; i-- {
 		m := history[i]
