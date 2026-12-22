@@ -16,20 +16,39 @@ envfile=/etc/dropshipper/private-real-bridge.env
 staging_env=/etc/dropshipper/staging.env
 drop=/etc/systemd/system/dropshipper-staging.service.d/99-z-manual-connected.conf
 echo "Verificando el servidor antes de cambiar el modo..."
-[[ -f "$envfile" ]] || fail "no existe $envfile"
-[[ -f "$staging_env" ]] || fail "no existe $staging_env"
-[[ -f "$data/dropshipper.db" ]] || fail "no existe la base de datos $data/dropshipper.db"
-[[ -x "$app" ]] || fail "no está instalado el Motor en $app"
-[[ -f "$drop" && ! -L "$drop" ]] || fail "no existe el archivo de modo $drop"
-[[ "$(stat -c %u "$drop")" == 0 ]] || fail "$drop no pertenece a root"
-grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' "$drop" || fail "$drop no declara CLOUD_MANUAL_ASSISTED=0 ni =1"
-systemctl is-active --quiet "$service" || fail "el servicio $service no está activo (estado: $(systemctl is-active "$service" || true))"
+problems=()
+[[ -f "$envfile" ]] || problems+=("no existe $envfile")
+[[ -f "$data/dropshipper.db" ]] || problems+=("no existe la base de datos $data/dropshipper.db")
+[[ -x "$app" ]] || problems+=("no está instalado el Motor en $app")
+if [[ -f "$drop" && ! -L "$drop" ]]; then
+  [[ "$(stat -c %u "$drop")" == 0 ]] || problems+=("$drop no pertenece a root")
+  grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' "$drop" || problems+=("$drop no declara CLOUD_MANUAL_ASSISTED=0 ni =1")
+else
+  problems+=("no existe el archivo de modo $drop")
+fi
+systemctl is-active --quiet "$service" || problems+=("el servicio $service no está activo (estado: $(systemctl is-active "$service" || true))")
+
+# The panel address can live in either environment file or in the unit itself:
+# when no file declares it, read it from the running Motor.
+read_origin() { [[ -f "$1" ]] || return 0; sed -n 's/^CLOUD_PANEL_ORIGIN=//p' "$1" | tail -n 1 || true; }
+origin=$(read_origin "$envfile" || true)
+[[ -n "$origin" ]] || origin=$(read_origin "$staging_env" || true)
+if [[ -z "$origin" ]]; then
+  pid=$(systemctl show -p MainPID --value "$service" 2>/dev/null || true)
+  if [[ -n "$pid" && "$pid" != 0 && -r "/proc/$pid/environ" ]]; then
+    origin=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^CLOUD_PANEL_ORIGIN=//p' | tail -n 1 || true)
+  fi
+fi
+origin=${origin//\"/}; origin=${origin//\'/}; origin=${origin// /}; origin=${origin//$'\r'/}
+[[ "$origin" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || problems+=("no se encontró la dirección HTTPS del panel (CLOUD_PANEL_ORIGIN)")
+
+if (( ${#problems[@]} > 0 )); then
+  echo "No se cambió nada. Revisa estos puntos:" >&2
+  for p in "${problems[@]}"; do echo " - $p" >&2; done
+  exit 1
+fi
 exec 9>/run/dropshipper-batched-release.lock
 flock -n 9 || fail "hay otra instalación en curso (/run/dropshipper-batched-release.lock)"
-
-origin=$(sed -n 's/^CLOUD_PANEL_ORIGIN=//p' "$staging_env" | tail -n 1)
-origin=${origin//\"/}; origin=${origin//\'/}; origin=${origin// /}; origin=${origin//$'\r'/}
-[[ "$origin" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || fail "no se encontró CLOUD_PANEL_ORIGIN=https://... en $staging_env"
 echo "Verificación correcta. Cambiando el modo y reiniciando el Motor..."
 
 # Read-only report: what the automatic mode does as soon as the Motor restarts.
