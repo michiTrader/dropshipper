@@ -46,7 +46,9 @@ func (s *Server) waWebhook(w http.ResponseWriter, r *http.Request) {
 	if os.Getenv("MOTOR_WEBHOOK_DEBUG") != "" {
 		s.Log.Printf("webhook crudo: %s", body)
 	}
-	if !whatsapp.VerifySignature(s.Settings.Get().WhatsApp.AppSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+	secret := s.Settings.Get().WhatsApp.AppSecret
+	// The public cloud endpoint must fail closed even when credentials are cleared.
+	if (s.CloudPanelOrigin != "" && strings.TrimSpace(secret) == "") || !whatsapp.VerifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
 		s.Log.Printf("webhook WhatsApp con firma inválida (revisa el App Secret en Conexiones > WhatsApp)")
 		http.Error(w, "firma inválida", http.StatusUnauthorized)
 		return

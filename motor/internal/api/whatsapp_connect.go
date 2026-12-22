@@ -117,6 +117,20 @@ func (s *Server) connectWhatsApp(w http.ResponseWriter, r *http.Request) {
 			"Activa el túnel de ngrok en el bloque de abajo (pegas tu token) y vuelve a intentar.")
 		return
 	}
+	// Verification is answered from persisted settings, not this request.
+	// Save only the verification challenge secret before the public handshake.
+	if cfg.VerifyToken != st.WhatsApp.VerifyToken {
+		if err := s.Settings.Update(ctx, func(current *settings.Settings) error {
+			if current.WhatsApp.VerifyToken != st.WhatsApp.VerifyToken {
+				return errors.New("la configuración cambió; vuelve a conectar")
+			}
+			current.WhatsApp.VerifyToken = cfg.VerifyToken
+			return nil
+		}); err != nil {
+			fail("Dirección pública", "no se pudo preparar la verificación", "Vuelve a intentar.")
+			return
+		}
+	}
 	if err := handshake(ctx, hookURL, cfg.VerifyToken, "motor-conectar"); err != nil {
 		advice := "El túnel tiene que estar encendido y apuntar al Motor (puerto 8080)."
 		if fuente == "nube" {
