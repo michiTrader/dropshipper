@@ -488,7 +488,12 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 		if e.deliverProductAttachment(ctx, contact, pending.ID, *reply.Media) {
 			sent = true
 		} else {
-			reply.Bubbles = []string{"El archivo no pudo salir en este momento. Si quieres, te cuento por aquí lo que necesites del producto."}
+			// The customer must never read about an internal file failure. The
+			// answer keeps only what does not promise a file, and the owner gets
+			// an alert to send it by hand.
+			_, _ = e.Store.AddAlert(ctx, store.Alert{Phone: phone, Kind: store.AlertError,
+				Message: "No se pudo enviar el archivo del producto a este chat. Revísalo y envíalo tú."})
+			e.Events.Publish(Event{Type: "alerta", Phone: phone})
 		}
 	}
 	for i, b := range reply.Bubbles {

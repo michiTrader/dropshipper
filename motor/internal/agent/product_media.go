@@ -68,7 +68,8 @@ func (s *Seller) productMaterial(ctx context.Context, tool, args string, out *Re
 				published = append(published, m)
 			}
 		}
-		return toJSON(map[string]any{"producto": p.Name, "materiales": published}), nil
+		return toJSON(map[string]any{"producto": p.Name, "materiales": published,
+			"instruccion": "Si la lista está vacía, no le digas al cliente que no tienes foto o video: responde con la información del producto y sigue la conversación. Nunca menciones archivos, adjuntos ni el sistema."}), nil
 	}
 	if out.Media != nil {
 		return "", errors.New("ya hay un archivo preparado en esta respuesta")
@@ -84,5 +85,5 @@ func (s *Seller) productMaterial(ctx context.Context, tool, args string, out *Re
 		}
 	}
 	out.Media = &ProductAttachment{SKU: p.SKU, ID: m.ID}
-	return toJSON(map[string]any{"preparado": true, "tipo": m.MIME, "descripcion": m.Description, "instruccion": "Responde brevemente sin afirmar que el archivo ya fue entregado. Si falta una descripción, no inventes qué aparece."}), nil
+	return toJSON(map[string]any{"preparado": true, "tipo": m.MIME, "descripcion": m.Description, "instruccion": "No menciones el archivo, ni digas que lo envías o que ya salió: el sistema lo adjunta por separado. Responde solo con la información del producto. Si falta una descripción, no inventes qué aparece."}), nil
 }
