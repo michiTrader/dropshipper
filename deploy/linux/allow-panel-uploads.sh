@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Let the panel upload product photos and videos through nginx.
 #
-# The panel's server block caps every request body at 64 KB on purpose, so an
-# upload never reached the Motor and the browser showed "Error 413". Only the
-# location that serves the panel and the API is raised; every other route keeps
-# its limit, and the WhatsApp webhook keeps its own 16 MB.
+# The panel's server block caps every request body at 64 KB, and nginx applies
+# that cap before it routes the request, so an upload never reached the Motor
+# and the browser showed "Error 413". The server cap becomes 25 MB and every
+# route that does not upload files keeps its own 64 KB, so the protection stays
+# where it matters; the WhatsApp webhook keeps its own 16 MB.
 set -euo pipefail
 umask 077
 fail() { echo "No se cambió nada: $1" >&2; exit 1; }
 [[ "$(id -u)" == 0 ]] || fail "ejecuta este script con sudo"
 conf=/etc/nginx/conf.d/dropshipper.conf
 service=nginx
-limit=25m
+panel_limit=25m
+tight_limit=64k
 [[ -f "$conf" && ! -L "$conf" ]] || fail "no existe $conf"
 [[ "$(stat -c %u "$conf")" == 0 ]] || fail "$conf no pertenece a root"
 systemctl is-active --quiet "$service" || fail "nginx no está activo"
@@ -43,44 +45,65 @@ trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-status=$(python3 - "$conf" "$backup/candidate.conf" "$limit" <<'PY'
+status=$(python3 - "$conf" "$backup/candidate.conf" "$panel_limit" "$tight_limit" <<'PY'
 import re, sys
 from pathlib import Path
 
-src, dest, limit = sys.argv[1], sys.argv[2], sys.argv[3]
+src, dest, panel_limit, tight_limit = sys.argv[1:5]
 s = Path(src).read_text()
 
-# The location that serves the panel and the API: uploads go to /api/...
-anchor = re.compile(r"(?m)^([ \t]*)location[ \t]+~[ \t]+\^/\(\$\|api/\|media/\|fonts/\|[^\n]*\)[ \t]*\{[ \t]*$")
-found = anchor.findall(s)
-if len(found) != 1:
-    raise SystemExit("No se encontró exactamente un bloque de panel en la configuración; no se cambió nada.")
-m = anchor.search(s)
-indent = m.group(1)
-rest = s[m.end():]
-close = re.search(r"(?m)^" + re.escape(indent) + r"\}[ \t]*$", rest)
-block = rest[:close.start()] if close else rest
+opening = re.compile(r"(?m)^([ \t]*)location[ \t]+([^\n{]*)\{[ \t]*$")
+webhook = re.compile(r"^=\s+/webhook/whatsapp$")
+panel = re.compile(r"^~\s+\^/\(\$\|api/\|media/\|fonts/")
+size_line = re.compile(r"(?m)^([ \t]*)client_max_body_size[ \t]+[^;]+;[ \t]*$")
 
-def size(parts):
-    unit = {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}[parts[1].lower()]
-    return int(parts[0]) * unit
+def retune(text, limit):
+    return size_line.sub(lambda m: m.group(1) + "client_max_body_size " + limit + ";", text, count=1)
 
-wanted = size(re.match(r"([0-9]+)([kmg]?)", limit).groups())
-current = re.search(r"client_max_body_size[ \t]+([0-9]+)([kmg]?);", block)
-if current and size(current.groups()) >= wanted:
+blocks = []
+for m in opening.finditer(s):
+    indent = m.group(1)
+    close = re.search(r"(?m)^" + re.escape(indent) + r"\}[ \t]*$", s[m.end():])
+    if not close:
+        raise SystemExit("No se pudo delimitar un bloque location; no se cambió nada.")
+    blocks.append((m.start(), m.end(), m.end() + close.end(), m.group(2).strip(), indent))
+
+out, pos, server_rewritten = [], 0, 0
+for start, body_start, end, header, indent in blocks:
+    segment = s[pos:start]
+    if size_line.search(segment):
+        segment = retune(segment, panel_limit)
+        server_rewritten += 1
+    out.append(segment)
+    head, body = s[start:body_start], s[body_start:end]
+    if webhook.match(header):
+        pass                      # the WhatsApp webhook keeps its own 16 MB
+    else:
+        limit = panel_limit if panel.match(header) else tight_limit
+        if size_line.search(body):
+            body = retune(body, limit)
+        else:
+            body = body[:1] + indent + "    client_max_body_size " + limit + ";\n" + body[1:]
+    out.append(head + body)
+    pos = end
+tail = s[pos:]
+if size_line.search(tail):
+    tail = retune(tail, panel_limit)
+    server_rewritten += 1
+out.append(tail)
+if server_rewritten != 1:
+    raise SystemExit("No se encontró exactamente un límite de servidor; no se cambió nada.")
+
+new = "".join(out)
+if new == s:
     print("ya")
-elif current:
-    out = s[:m.end() + current.start()] + "client_max_body_size " + limit + ";" + s[m.end() + current.end():]
-    Path(dest).write_text(out)
-    print("nuevo")
 else:
-    out = s[:m.end()] + "\n" + indent + "    client_max_body_size " + limit + ";" + s[m.end():]
-    Path(dest).write_text(out)
+    Path(dest).write_text(new)
     print("nuevo")
 PY
 )
 if [[ "$status" == "ya" ]]; then
-  echo "El panel ya permite subir archivos de hasta $limit. No se cambió nada."
+  echo "El panel ya permite subir archivos de hasta $panel_limit. No se cambió nada."
   exit 0
 fi
 changed=1
@@ -88,8 +111,8 @@ cat "$backup/candidate.conf" > "$conf"
 nginx -t
 systemctl reload "$service"
 
-# A 3 MB body must now reach the Motor, which answers 401 or 403 without a
-# session. HTTP 413 would mean nginx still refuses it.
+# A 3 MB body must now pass nginx and reach the access rules, which answer 403
+# from this machine. HTTP 413 would mean nginx still refuses it.
 head -c 3000000 /dev/urandom > "$backup/grande.bin"
 code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 -X POST \
   -H "Host: $domain" -H "X-Forwarded-Proto: https" -H "Content-Type: application/json" \
@@ -104,13 +127,22 @@ fi
 public=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 -X POST -H "Content-Type: application/json" \
   --data-binary @"$backup/grande.bin" "https://$domain/api/materiales-producto/PRUEBA" 2>/dev/null || echo 000)
 rm -f "$backup/grande.bin"
+# Every route that does not upload files must still carry its own limit.
+[[ "$(grep -c "client_max_body_size $tight_limit;" "$conf")" -ge 5 ]] || {
+  echo "Las rutas sin subida perdieron su límite de $tight_limit." >&2
+  exit 1
+}
+grep -Fq 'client_max_body_size 16m;' "$conf" || {
+  echo "El webhook de WhatsApp perdió su límite de 16 MB." >&2
+  exit 1
+}
 systemctl is-active --quiet "$service"
 success=1
-echo "El panel ya puede subir fotos y videos de hasta $limit (HTTP $code en la prueba de este servidor)."
+echo "El panel ya puede subir fotos y videos de hasta $panel_limit (HTTP $code en la prueba de este servidor)."
 if [[ "$public" == 413 ]]; then
   echo "Aviso: desde el dominio público un archivo de 3 MB todavía se rechaza (HTTP 413). Dímelo para revisar el proxy externo."
 else
   echo "Comprobado también desde el dominio público (HTTP $public)."
 fi
-echo "Las demás rutas siguen con su límite y el webhook de WhatsApp conserva sus 16 MB."
+echo "Las demás rutas siguen con $tight_limit y el webhook de WhatsApp conserva sus 16 MB."
 echo "Respaldo privado: $backup"
