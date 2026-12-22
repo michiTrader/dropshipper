@@ -2,11 +2,15 @@
 # Let the panel upload product photos and videos through nginx.
 #
 # A 1 KB request reached the access rules while a 3 MB one was refused with
-# HTTP 413, so nginx reads the body cap of the server block before it routes
-# the request. The cap is raised in the server block and in the panel's own
-# route, and also in the http context when nothing else declares one; every
-# route that does not upload files keeps 64 KB and the WhatsApp webhook keeps
-# its 16 MB.
+# HTTP 413, so nginx reads a body cap before it routes the request. The cap is
+# raised in the server block, in the panel's own route and, only when nothing
+# else declares one, in the http context; every route that does not upload
+# files keeps 64 KB and the WhatsApp webhook keeps its 16 MB.
+#
+# Earlier runs raised the cap correctly and still reported 413: the probe ran
+# right after the reload, while the workers being replaced were still
+# answering with the previous limits. The probe now waits for those workers to
+# disappear and repeats itself before it gives up.
 set -euo pipefail
 umask 077
 fail() { echo "No se cambió nada: $1" >&2; exit 1; }
@@ -177,19 +181,37 @@ else
   echo "Aviso: ya hay límites declarados fuera del panel; no se agrega el límite general." >&2
 fi
 nginx -t
+old_workers=$(pgrep -f 'nginx: worker process' | sort -u | tr '\n' ' ' || true)
 systemctl reload "$service"
+# A reload is asynchronous: the workers being replaced keep answering until
+# they finish, so the probe has to wait for them or it measures the old limits.
+for _ in $(seq 1 40); do
+  sleep 0.5
+  pending=0
+  for pid in $old_workers; do
+    kill -0 "$pid" 2>/dev/null && pending=1
+  done
+  (( pending == 0 )) && break
+done
 
 # A 3 MB body must now pass nginx and reach the access rules, which answer 403
 # from this machine. HTTP 413 would mean nginx still refuses it.
 head -c 3000000 /dev/urandom > "$backup/grande.bin"
-code=$(curl -sS -o /dev/null -D "$backup/headers.txt" -w '%{http_code}' --max-time 25 -X POST \
-  -H "Host: $domain" -H "X-Forwarded-Proto: https" -H "Content-Type: application/json" \
-  --data-binary @"$backup/grande.bin" "http://$addr:18082/api/materiales-producto/PRUEBA")
-if [[ "$code" == 413 ]]; then
+code=000
+for _ in 1 2 3; do
+  code=$(curl -sS -o /dev/null -D "$backup/headers.txt" -w '%{http_code}' --max-time 25 -X POST \
+    -H "Host: $domain" -H "X-Forwarded-Proto: https" -H "Content-Type: application/json" \
+    --data-binary @"$backup/grande.bin" "http://$addr:18082/api/materiales-producto/PRUEBA" || echo 000)
+  [[ "$code" == 413 || "$code" == 000 ]] || break
+  sleep 2
+done
+if [[ "$code" == 413 || "$code" == 000 ]]; then
   rm -f "$backup/grande.bin"
-  echo "La subida sigue rechazada por tamaño (HTTP $code)." >&2
-  echo "Límites que nginx tiene cargados ahora mismo:" >&2
-  nginx -T 2>/dev/null | grep -E "^# configuration file|client_max_body_size" >&2 || true
+  echo "La subida sigue sin pasar (HTTP $code)." >&2
+  echo "Procesos de nginx en este momento:" >&2
+  ps -eo pid,lstart,cmd | grep -E "[n]ginx" >&2 || true
+  echo "Rutas y límites que nginx tiene en su configuración:" >&2
+  nginx -T 2>/dev/null | grep -E "^# configuration file|client_max_body_size|listen|server_name|location" >&2 || true
   echo "Encabezados de la respuesta rechazada:" >&2
   cat "$backup/headers.txt" >&2 || true
   exit 1
