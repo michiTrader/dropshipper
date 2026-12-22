@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/contactos/{phone}/borrador-laia/enviar", s.sendChatDraft)
 	api.HandleFunc("POST /api/contactos/{phone}/pausar", s.pause)
 	api.HandleFunc("POST /api/contactos/{phone}/reiniciar-contexto", s.resetChatContext)
+	api.HandleFunc("POST /api/contactos/{phone}/reiniciar-chat", s.restartChat)
 	api.HandleFunc("POST /api/contactos/{phone}/responder", s.forceReply)
 	api.HandleFunc("POST /api/contactos/{phone}/leido", s.markRead)
 	api.HandleFunc("POST /api/contactos/{phone}/archivar", s.archive)
@@ -415,6 +416,24 @@ func (s *Server) resetChatContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]int64{"contexto_desde": id})
+}
+
+// restartChat deletes the whole conversation of a contact (messages, notes
+// and drafts) so the AI starts from zero. Real orders are kept.
+func (s *Server) restartChat(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm bool `json:"confirmar"`
+	}
+	if err := readJSON(r, &in); err != nil || !in.Confirm {
+		writeErr(w, errors.New("confirma que quieres reiniciar el chat"))
+		return
+	}
+	res, err := s.Engine.RestartChat(r.Context(), r.PathValue("phone"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "mensajes": res.Messages, "borradores": res.Drafts, "avisos": res.Alerts})
 }
 
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {

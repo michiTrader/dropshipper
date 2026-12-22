@@ -134,6 +134,22 @@ func (z *ZoneRules) SetBarrio(city, hood, risk string) error {
 	return nil
 }
 
+// NeedsNeighborhood reports whether any barrio rule exists for that city.
+// Only then is the neighbourhood worth asking for: everywhere else it adds a
+// question without changing the payment policy.
+func (z *ZoneRules) NeedsNeighborhood(city string) bool {
+	c := Normalize(city)
+	if c == "" {
+		return false
+	}
+	for key := range z.barrios {
+		if strings.HasPrefix(key, c+"|") {
+			return true
+		}
+	}
+	return false
+}
+
 // Destination is where an order goes.
 type Destination struct {
 	Department   string

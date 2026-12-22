@@ -12,6 +12,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/llm"
 	"github.com/michiTrader/dropshipper/motor/internal/payments"
+	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 	"github.com/michiTrader/dropshipper/motor/internal/whatsapp"
@@ -135,6 +136,10 @@ func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
 		if (forced || n.Conversacion.ModoManualAsistido) && (n.Autonomia.AutoAprobarPedidos || n.Conversacion.SeguimientoActivo) {
 			return errors.New("En modo manual asistido no se puede activar la aprobación automática ni el seguimiento. Desactívalos o elige respuestas automáticas.")
 		}
+		if c := strings.TrimSpace(n.Pedidos.CorreoGenerico); c != "" && !sales.ValidEmail(c) {
+			return errors.New("El correo genérico de los pedidos no parece válido (ejemplo: pedidos@mitienda.com)")
+		}
+		n.Pedidos.CorreoGenerico = strings.TrimSpace(n.Pedidos.CorreoGenerico)
 		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
 		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
 			n.Conversacion.SeguimientoDesde = time.Now().UTC()

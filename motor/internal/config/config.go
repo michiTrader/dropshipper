@@ -113,6 +113,16 @@ type Negocio struct {
 	// system prompt; the return rate and priority drive the carrier choice.
 	Transportadoras []Transportadora `yaml:"transportadoras" json:"transportadoras"`
 	Notificar       NotificarConf    `yaml:"notificar" json:"notificar"`
+	// Pedidos: con qué se completa un pedido cuando el cliente no da un dato.
+	Pedidos PedidosConf `yaml:"pedidos" json:"pedidos"`
+}
+
+// PedidosConf tunes the data the seller asks the customer for.
+type PedidosConf struct {
+	// CorreoGenerico: the email written on the order when the customer does
+	// not give one (the seller is told never to ask for it). It is sent to
+	// Dropi as client_email. Empty = the seller still has to ask for one.
+	CorreoGenerico string `yaml:"correo_generico" json:"correo_generico"`
 }
 
 // Persona describes how the seller agent presents itself.

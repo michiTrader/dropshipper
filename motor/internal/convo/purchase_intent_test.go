@@ -38,7 +38,7 @@ func TestSellerDoesNotAskForDataBeforePurchase(t *testing.T) {
 	for _, m := range lastOut(t, r.st, phone) {
 		answer += " " + m.Body
 	}
-	if !strings.Contains(answer, "dirección te gustaría recibir") || strings.Contains(answer, "correo") || strings.Contains(answer, "teléfono") {
+	if !strings.Contains(answer, "Nombre") || !strings.Contains(answer, "Ciudad") || !strings.Contains(answer, "Dirección") || strings.Contains(answer, "correo") || strings.Contains(answer, "teléfono") {
 		t.Fatalf("la compra aceptada debe empezar por el destino elegido: %s", answer)
 	}
 }

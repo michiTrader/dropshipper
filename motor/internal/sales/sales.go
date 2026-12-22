@@ -234,9 +234,6 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			o.CustomerPhone = norm
 		}
 	}
-	if v := strings.TrimSpace(in.Name); v != "" && len(strings.Fields(v)) < 2 {
-		warnings = append(warnings, "el nombre tiene una sola palabra; pide nombre y apellido para la guía de envío")
-	}
 	set(&o.Department, in.Department)
 	set(&o.City, in.City)
 	set(&o.Neighborhood, in.Neighborhood)
@@ -250,11 +247,22 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			o.CustomerPhone = norm
 		}
 	}
-	if strings.TrimSpace(in.City) != "" {
-		if _, ok := geo.Find(o.Department, in.City); !ok {
-			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", strings.TrimSpace(in.City)))
+	// The customer is only asked for the city: the department comes from
+	// DIVIPOLA and both names are stored the official way, so the zone rule
+	// and Dropi always match. A name shared by several departments (e.g. "La
+	// Unión") is the only case where the department has to be asked.
+	if city := strings.TrimSpace(o.City); city != "" {
+		ambiguous := strings.TrimSpace(o.Department) == "" && geo.Ambiguous(city)
+		if m, ok := geo.Find(o.Department, city); !ok {
+			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", city))
+		} else if !ambiguous {
+			o.Department, o.City = m.Department, m.Name
+		}
+		if ambiguous {
+			warnings = append(warnings, fmt.Sprintf("hay varios municipios llamados %q en Colombia; pregunta al cliente de qué departamento es", city))
 		}
 	}
+	s.applyGenericEmail(&o)
 	if o.Address != "" && !looksLikeAddress(o.Address) {
 		warnings = append(warnings, "la dirección no tiene un número claro; pide la dirección exacta (ej: Calle 10 # 20-30) para evitar una devolución")
 	}
@@ -278,7 +286,7 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			return DraftResult{}, err
 		}
 	}
-	missing := Missing(o)
+	missing := s.missingFor(o)
 	res := DraftResult{
 		OrderID: o.ID, Status: o.Status, Missing: missing, Warnings: warnings,
 		Offer: o.OfferLabel, Total: o.Total, Zone: zone,
@@ -286,7 +294,7 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	}
 	switch {
 	case len(missing) > 0:
-		res.Instruction = "Pide al cliente SOLO lo que falta, de forma gradual, después de su aceptación de compra. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. No vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Faltan: " + strings.Join(missing, ", ") + "."
+		res.Instruction = "Pide al cliente en UN SOLO mensaje, con una lista corta de viñetas, todos los datos que faltan. Nunca pidas documento de identidad ni correo electrónico, salvo que «correo electrónico» aparezca en la lista de lo que falta. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. No vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Faltan: " + strings.Join(missing, ", ") + "."
 	case len(warnings) > 0:
 		res.Instruction = "Aclara con el cliente las advertencias antes de confirmar."
 	default:
@@ -488,6 +496,11 @@ var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-
 func ValidEmail(v string) bool { return emailRe.MatchString(strings.TrimSpace(v)) }
 
 // Missing lists the required fields still empty.
+//
+// The customer is only asked for name, city and address: the phone comes from
+// WhatsApp, the department is deduced from the city (DIVIPOLA) and the email
+// falls back to the store's generic one. What still shows up here is what the
+// seller really has to ask for.
 func Missing(o store.Order) []string {
 	var m []string
 	add := func(cond bool, name string) {
@@ -496,14 +509,34 @@ func Missing(o store.Order) []string {
 		}
 	}
 	add(o.OfferID == "", "oferta (cuántos frascos)")
-	add(o.CustomerName == "", "nombre completo")
+	add(o.CustomerName == "", "nombre")
 	add(strings.TrimSpace(o.Email) == "", "correo electrónico")
 	add(o.CustomerPhone == "", "celular")
 	add(o.Department == "", "departamento")
 	add(o.City == "", "ciudad o municipio")
-	add(o.Neighborhood == "", "barrio")
 	add(o.Address == "", "dirección")
 	return m
+}
+
+// missingFor adds the neighbourhood only where a barrio rule exists for that
+// city: everywhere else asking for it would add a question for nothing.
+func (s *Service) missingFor(o store.Order) []string {
+	m := Missing(o)
+	if o.Neighborhood == "" && s.Zones != nil && s.Zones.NeedsNeighborhood(o.City) {
+		m = append(m, "barrio")
+	}
+	return m
+}
+
+// applyGenericEmail fills the store's generic email when the customer did not
+// give one, so the order always carries a client_email for Dropi.
+func (s *Service) applyGenericEmail(o *store.Order) {
+	if strings.TrimSpace(o.Email) != "" {
+		return
+	}
+	if g := strings.TrimSpace(s.neg().Pedidos.CorreoGenerico); g != "" {
+		o.Email = g
+	}
 }
 
 // Summary is the exact text the customer must confirm.
@@ -514,12 +547,18 @@ func (s *Service) Summary(o store.Order) string {
 	fmt.Fprintf(&b, "• Total: $%s (envío gratis)\n", catalog.FormatCOP(o.Total))
 	fmt.Fprintf(&b, "• Nombre: %s\n", o.CustomerName)
 	fmt.Fprintf(&b, "• Celular: %s\n", o.CustomerPhone)
-	fmt.Fprintf(&b, "• Correo: %s\n", o.Email)
+	// The generic email is internal: the customer only sees the one he gave.
+	if e := strings.TrimSpace(o.Email); e != "" && !strings.EqualFold(e, strings.TrimSpace(s.neg().Pedidos.CorreoGenerico)) {
+		fmt.Fprintf(&b, "• Correo: %s\n", e)
+	}
 	addr := o.Address
 	if o.AddressRefs != "" {
 		addr += " (" + o.AddressRefs + ")"
 	}
-	fmt.Fprintf(&b, "• Dirección: %s, barrio %s, %s, %s\n", addr, o.Neighborhood, o.City, o.Department)
+	if o.Neighborhood != "" {
+		addr += ", barrio " + o.Neighborhood
+	}
+	fmt.Fprintf(&b, "• Dirección: %s, %s, %s\n", addr, o.City, o.Department)
 	switch o.PaymentPolicy {
 	case rules.PayCOD:
 		fmt.Fprintf(&b, "• Pago: contraentrega, pagas $%s al recibir", catalog.FormatCOP(o.CODAmount))
@@ -573,7 +612,8 @@ func (s *Service) ConfirmOrder(ctx context.Context, phone string, id int64) (Con
 		s.mu.Unlock()
 		return ConfirmResult{}, fmt.Errorf("no hay un pedido abierto para confirmar; primero registra los datos con guardar_datos_pedido")
 	}
-	if missing := Missing(o); len(missing) > 0 {
+	s.applyGenericEmail(&o)
+	if missing := s.missingFor(o); len(missing) > 0 {
 		s.mu.Unlock()
 		return ConfirmResult{}, fmt.Errorf("%w: faltan %s", ErrNotReady, strings.Join(missing, ", "))
 	}
@@ -859,7 +899,7 @@ func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.
 			}
 		}
 	}
-	if missing := Missing(o); len(missing) > 0 {
+	if missing := s.missingFor(o); len(missing) > 0 {
 		s.mu.Unlock()
 		return o, fmt.Errorf("faltan datos: %s", strings.Join(missing, ", "))
 	}

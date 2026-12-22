@@ -72,7 +72,7 @@ async function showChat(phone) {
       <button class="btn small primary chat-laia" id="chatLaia" type="button" aria-label="Abrir a Laia">${ic('message', 14)} Laia</button>
       <button class="btn small" id="chatAudit" type="button">${ic('brain', 14)} Qué hizo la IA</button>
       <button class="btn small" id="chatArchive" type="button" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
-      <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
+      <button class="btn small" id="chatReset" type="button" title="Borra los mensajes y lo que la IA recuerda de este chat">Reiniciar chat</button>
       ${manual ? '' : c.ai_paused
         ? `<button class="btn small ok" id="chatResume" type="button">${ic('bot', 14)} Devolver a la IA</button>`
         : `<button class="btn small" id="chatTake" type="button">${ic('hand', 14)} Tomar el chat</button>`}
@@ -108,11 +108,11 @@ async function showChat(phone) {
   $('#chatLaia').onclick = () => window.panelAssistant?.open();
   const reset = $('#chatReset');
   reset.onclick = () => {
-    if (!confirm('¿Vaciar el contexto de este chat? Laia empezará desde cero con el siguiente mensaje. El historial y los pedidos se conservan.')) return;
+    if (!confirm('¿Reiniciar este chat por completo? Se borran los mensajes, las notas que la IA tiene del cliente y los borradores de pedido. Los pedidos ya confirmados o enviados se conservan.')) return;
     return busy(reset, async () => {
       try {
-        await post(`/api/contactos/${encodeURIComponent(phone)}/reiniciar-contexto`, {confirmar: true});
-        toast('Contexto reiniciado. El historial sigue guardado.');
+        await post(`/api/contactos/${encodeURIComponent(phone)}/reiniciar-chat`, {confirmar: true});
+        toast('Chat reiniciado. La IA empieza desde cero.');
         if (S.chatPhone === phone) await showChat(phone);
       } catch (err) { toast(err.message, true); }
     });

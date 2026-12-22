@@ -73,7 +73,7 @@ async function renderAjustes() {
   const [cfg, status] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
   const manual = status.modo_manual_nube === true;
   const forzado = status.modo_manual_servidor === true;
-  const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {};
+  const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {}; const pe = n.pedidos || {};
   $('#ajustes').innerHTML = `
     <div class="view-head"><div><h2>Ajustes</h2><div class="sub">Datos del negocio y reglas de funcionamiento. Los cambios se aplican al instante, sin reiniciar.</div></div></div>
     <form id="ajForm" autocomplete="off">
@@ -133,6 +133,7 @@ async function renderAjustes() {
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('truck', 18)}</span><div><h3>Despacho y avisos</h3></div></div>
         <div class="fgrid">
           <label class="field"><span>Cómo se crean las órdenes en Dropi</span><select name="dropi_modo"><option value="manual" ${d.modo !== 'api' ? 'selected' : ''}>Manual: copio los datos y registro la guía</option><option value="api" ${d.modo === 'api' ? 'selected' : ''}>Por API (requiere token de integraciones de Dropi)</option></select></label>
+          ${fld('correo_generico', 'Correo genérico de los pedidos', pe.correo_generico, { ph: 'pedidos@mitienda.com', type: 'email', help: 'La IA ya no pide correo: si el cliente no da uno, se usa este. Si lo dejas vacío, la IA sí lo pedirá.' })}
           ${fld('whatsapp_dueno', 'Tu WhatsApp para avisos (opcional)', nt.whatsapp_dueno, { ph: '573001234567', help: 'Recibes avisos de pedidos nuevos y de clientes que piden una persona. Solo llega si escribiste al número del negocio en las últimas 24 h.' })}
         </div></div>
 
@@ -228,6 +229,7 @@ async function renderAjustes() {
       autonomia: { auto_aprobar_pedidos: !manual && ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
+      pedidos: { correo_generico: (g.correo_generico || '').trim() },
       conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
     };
     await busy(e.submitter, async () => {
