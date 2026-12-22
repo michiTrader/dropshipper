@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Let the panel upload product photos and videos through nginx.
 #
-# nginx reads the body cap of the http context before it routes a request, so
-# a larger limit in the server or in one route changed nothing: a 3 MB upload
-# was refused with HTTP 413 while a 1 KB request reached the access rules. The
-# cap is raised where nginx reads it, and the panel's own route allows the
-# upload; every other route keeps the server's 64 KB and the WhatsApp webhook
-# keeps its 16 MB.
+# A 1 KB request reached the access rules while a 3 MB one was refused with
+# HTTP 413, so nginx reads the body cap of the server block before it routes
+# the request. The cap is raised in the server block and in the panel's own
+# route, and also in the http context when nothing else declares one; every
+# route that does not upload files keeps 64 KB and the WhatsApp webhook keeps
+# its 16 MB.
 set -euo pipefail
 umask 077
 fail() { echo "No se cambió nada: $1" >&2; exit 1; }
@@ -15,6 +15,7 @@ conf=/etc/nginx/conf.d/dropshipper.conf
 body_conf=/etc/nginx/conf.d/zz-dropshipper-body-size.conf
 service=nginx
 panel_limit=25m
+tight_limit=64k
 [[ -f "$conf" && ! -L "$conf" ]] || fail "no existe $conf"
 [[ "$(stat -c %u "$conf")" == 0 ]] || fail "$conf no pertenece a root"
 systemctl is-active --quiet "$service" || fail "nginx no está activo"
@@ -23,9 +24,6 @@ addr=$(sed -n 's/^[[:space:]]*listen[[:space:]]\+\([0-9.]*\):18082;.*/\1/p' "$co
 [[ "$domain" =~ ^[A-Za-z0-9.-]+$ ]] || fail "no se encontró el dominio del panel en $conf"
 [[ "$addr" =~ ^[0-9.]+$ ]] || fail "no se encontró la dirección de escucha en $conf"
 grep -Fq 'location ~ ^/($|api/|media/|fonts/' "$conf" || fail "$conf no tiene el bloque que atiende el panel"
-# The cap must come from a file nginx includes inside the http context.
-nginx -T 2>/dev/null | grep -Eq 'include[[:space:]]+/etc/nginx/conf\.d/\*\.conf;' ||
-  fail "nginx no incluye /etc/nginx/conf.d/*.conf en el contexto http"
 exec 9>/run/dropshipper-batched-release.lock
 flock -n 9 || fail "hay otra instalación en curso (/run/dropshipper-batched-release.lock)"
 nginx -t
@@ -55,28 +53,99 @@ trap rollback EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-status=$(python3 - "$conf" "$backup/candidate.conf" "$panel_limit" <<'PY'
+status=$(python3 - "$conf" "$backup/candidate.conf" "$panel_limit" "$tight_limit" <<'PY'
 import re, sys
 from pathlib import Path
 
-src, dest, limit = sys.argv[1], sys.argv[2], sys.argv[3]
-s = Path(src).read_text()
-opening = re.compile(r"(?m)^([ \t]*)location[ \t]+~\s+\^/\(\$\|api/\|media/\|fonts/\|[^\n]*\)[ \t]*\{[ \t]*$")
-size_line = re.compile(r"(?m)^([ \t]*)client_max_body_size[ \t]+[^;]+;[ \t]*$")
-if len(opening.findall(s)) != 1:
+src, dest, panel_limit, tight_limit = sys.argv[1:5]
+lines = Path(src).read_text().split("\n")
+
+size_re = re.compile(r"^([ \t]*)client_max_body_size[ \t]+[^;]+;[ \t]*$")
+loc_re = re.compile(r"^([ \t]*)location[ \t]+([^\n{]*?)[ \t]*\{[ \t]*$")
+panel_re = re.compile(r"^~\s+\^/\(\$\|api/\|media/\|fonts/")
+webhook_re = re.compile(r"^=\s+/webhook/whatsapp$")
+
+
+def delta(line):
+    """Net braces on a line, ignoring quoted strings and # comments."""
+    d, quote, i = 0, None, 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c == "#":
+            break
+        elif c == "{":
+            d += 1
+        elif c == "}":
+            d -= 1
+        i += 1
+    return d
+
+
+depth, stack, where, locations = 0, [], {}, []
+for idx, line in enumerate(lines):
+    start = depth
+    enclosing = next((e["header"] for e in reversed(stack) if e["kind"] == "location"), None)
+    if size_re.match(line):
+        where[idx] = (start, enclosing)
+        for e in stack:
+            if e["kind"] == "location":
+                e["has"] = True
+    lm = loc_re.match(line)
+    d = delta(line)
+    if d > 0:
+        if lm:
+            entry = {"kind": "location", "header": lm.group(2).strip(), "open": idx,
+                     "indent": lm.group(1), "has": False}
+            stack.append(entry)
+            locations.append(entry)
+            d -= 1
+        for _ in range(d):
+            stack.append({"kind": "other", "header": "", "open": idx, "indent": "", "has": False})
+    elif d < 0:
+        for _ in range(-d):
+            if stack:
+                stack.pop()
+    depth = start + delta(line)
+
+server_level = [i for i, (d, enc) in where.items() if enc is None and d == 1]
+panels = [e for e in locations if panel_re.match(e["header"])]
+if len(server_level) != 1:
+    raise SystemExit("No se encontró exactamente un límite en el bloque del servidor; no se cambió nada.")
+if len(panels) != 1:
     raise SystemExit("No se encontró exactamente un bloque de panel; no se cambió nada.")
-m = opening.search(s)
-indent = m.group(1)
-close = re.search(r"(?m)^" + re.escape(indent) + r"\}[ \t]*$", s[m.end():])
-if not close:
-    raise SystemExit("No se pudo delimitar el bloque de panel; no se cambió nada.")
-head, body = s[m.start():m.end()], s[m.end():m.end() + close.end()]
-if size_line.search(body):
-    body = size_line.sub(lambda x: x.group(1) + "client_max_body_size " + limit + ";", body, count=1)
-else:
-    body = body[:1] + indent + "    client_max_body_size " + limit + ";\n" + body[1:]
-new = s[:m.start()] + head + body + s[m.end() + close.end():]
-if new == s:
+
+out = list(lines)
+for idx, (d, enc) in where.items():
+    indent = size_re.match(lines[idx]).group(1)
+    if enc is None and d == 1:
+        out[idx] = indent + "client_max_body_size " + panel_limit + ";"
+    elif enc is not None and webhook_re.match(enc):
+        continue
+    elif enc is not None and panel_re.match(enc):
+        out[idx] = indent + "client_max_body_size " + panel_limit + ";"
+    elif enc is not None:
+        out[idx] = indent + "client_max_body_size " + tight_limit + ";"
+
+inserts = []
+for e in locations:
+    if webhook_re.match(e["header"]):
+        continue
+    limit = panel_limit if panel_re.match(e["header"]) else tight_limit
+    if not e["has"]:
+        inserts.append((e["open"] + 1, e["indent"] + "    client_max_body_size " + limit + ";"))
+for at, text in sorted(inserts, reverse=True):
+    out.insert(at, text)
+
+new = "\n".join(out)
+if new == "\n".join(lines):
     print("ya")
 else:
     Path(dest).write_text(new)
@@ -91,26 +160,38 @@ if [[ "$status" == "ya" && "$body_ready" == 1 ]]; then
 fi
 changed=1
 if [[ "$status" == "nuevo" ]]; then cat "$backup/candidate.conf" > "$conf"; fi
-cat > "$body_conf" <<EOF
+
+# The http context is only touched when no other file declares a cap there, so
+# nginx never sees the same directive twice.
+conf_count=$(grep -c "client_max_body_size" "$conf" || true)
+dump_count=$(nginx -T 2>/dev/null | grep -c "client_max_body_size" || true)
+if [[ "$dump_count" -le "$conf_count" ]]; then
+  cat > "$body_conf" <<EOF
 # Dropshipper: nginx reads this cap before it routes a request, so uploads of
-# product photos and videos were refused with HTTP 413 even with a larger
-# limit in the panel's own route. The panel routes keep their own limits in
-# dropshipper.conf.
+# product photos and videos were refused with HTTP 413. The panel routes keep
+# their own limits in dropshipper.conf.
 client_max_body_size $panel_limit;
 EOF
-chmod 0644 "$body_conf"
+  chmod 0644 "$body_conf"
+else
+  echo "Aviso: ya hay límites declarados fuera del panel; no se agrega el límite general." >&2
+fi
 nginx -t
 systemctl reload "$service"
 
 # A 3 MB body must now pass nginx and reach the access rules, which answer 403
 # from this machine. HTTP 413 would mean nginx still refuses it.
 head -c 3000000 /dev/urandom > "$backup/grande.bin"
-code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 -X POST \
+code=$(curl -sS -o /dev/null -D "$backup/headers.txt" -w '%{http_code}' --max-time 25 -X POST \
   -H "Host: $domain" -H "X-Forwarded-Proto: https" -H "Content-Type: application/json" \
   --data-binary @"$backup/grande.bin" "http://$addr:18082/api/materiales-producto/PRUEBA")
 if [[ "$code" == 413 ]]; then
   rm -f "$backup/grande.bin"
   echo "La subida sigue rechazada por tamaño (HTTP $code)." >&2
+  echo "Límites que nginx tiene cargados ahora mismo:" >&2
+  nginx -T 2>/dev/null | grep -E "^# configuration file|client_max_body_size" >&2 || true
+  echo "Encabezados de la respuesta rechazada:" >&2
+  cat "$backup/headers.txt" >&2 || true
   exit 1
 fi
 # The public address may add its own proxy. It is only reported: this server
@@ -122,12 +203,12 @@ grep -Fq 'client_max_body_size 16m;' "$conf" || {
   echo "El webhook de WhatsApp perdió su límite de 16 MB." >&2
   exit 1
 }
-grep -Eq '^[[:space:]]*client_max_body_size[[:space:]]+64k;' "$conf" || {
-  echo "El límite de 64 KB del servidor desapareció." >&2
+[[ "$(grep -c "client_max_body_size $tight_limit;" "$conf")" -ge 5 ]] || {
+  echo "Las rutas sin subida perdieron su límite de $tight_limit." >&2
   exit 1
 }
-[[ "$(nginx -T 2>/dev/null | grep -c "client_max_body_size $panel_limit;")" -ge 2 ]] || {
-  echo "El límite de $panel_limit no quedó en vigor." >&2
+grep -Eq "^[[:space:]]{4}client_max_body_size[[:space:]]+$panel_limit;" "$conf" || {
+  echo "El bloque del servidor no quedó en $panel_limit." >&2
   exit 1
 }
 systemctl is-active --quiet "$service"
@@ -138,5 +219,5 @@ if [[ "$public" == 413 ]]; then
 else
   echo "Comprobado también desde el dominio público (HTTP $public)."
 fi
-echo "Las demás rutas siguen con 64 KB y el webhook de WhatsApp conserva sus 16 MB."
+echo "Las demás rutas siguen con $tight_limit y el webhook de WhatsApp conserva sus 16 MB."
 echo "Respaldo privado: $backup"
