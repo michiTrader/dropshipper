@@ -3,9 +3,11 @@
 # reply mode to the panel. No credential, nginx rule or database row is changed.
 set -euo pipefail
 umask 077
-[[ "$(id -u)" == 0 && $# == 1 && -x "$1" ]] || {
-  echo "Uso: sudo bash $0 motor-compilado" >&2; exit 1;
-}
+fail() { echo "No se cambió nada: $1" >&2; exit 1; }
+usage() { echo "Uso: sudo bash $0 motor-compilado" >&2; exit 1; }
+[[ "$(id -u)" == 0 ]] || usage
+[[ $# == 1 ]] || usage
+[[ -x "$1" ]] || usage
 bin=$(realpath "$1")
 service=dropshipper-staging
 app=/opt/dropshipper-staging/motor
@@ -13,17 +15,22 @@ data=/var/lib/dropshipper-staging
 envfile=/etc/dropshipper/private-real-bridge.env
 staging_env=/etc/dropshipper/staging.env
 drop=/etc/systemd/system/dropshipper-staging.service.d/99-z-manual-connected.conf
-[[ -f "$envfile" && -f "$staging_env" && -f "$data/dropshipper.db" && -x "$app" && -f "$drop" && ! -L "$drop" && "$(stat -c %u "$drop")" == 0 ]]
-grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' "$drop"
-systemctl is-active --quiet "$service"
+echo "Verificando el servidor antes de cambiar el modo..."
+[[ -f "$envfile" ]] || fail "no existe $envfile"
+[[ -f "$staging_env" ]] || fail "no existe $staging_env"
+[[ -f "$data/dropshipper.db" ]] || fail "no existe la base de datos $data/dropshipper.db"
+[[ -x "$app" ]] || fail "no está instalado el Motor en $app"
+[[ -f "$drop" && ! -L "$drop" ]] || fail "no existe el archivo de modo $drop"
+[[ "$(stat -c %u "$drop")" == 0 ]] || fail "$drop no pertenece a root"
+grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' "$drop" || fail "$drop no declara CLOUD_MANUAL_ASSISTED=0 ni =1"
+systemctl is-active --quiet "$service" || fail "el servicio $service no está activo (estado: $(systemctl is-active "$service" || true))"
 exec 9>/run/dropshipper-batched-release.lock
-flock -n 9
+flock -n 9 || fail "hay otra instalación en curso (/run/dropshipper-batched-release.lock)"
 
 origin=$(sed -n 's/^CLOUD_PANEL_ORIGIN=//p' "$staging_env" | tail -n 1)
 origin=${origin//\"/}; origin=${origin//\'/}; origin=${origin// /}; origin=${origin//$'\r'/}
-[[ "$origin" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || {
-  echo "No se encontró la dirección HTTPS del panel en $staging_env." >&2; exit 1;
-}
+[[ "$origin" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || fail "no se encontró CLOUD_PANEL_ORIGIN=https://... en $staging_env"
+echo "Verificación correcta. Cambiando el modo y reiniciando el Motor..."
 
 # Read-only report: what the automatic mode does as soon as the Motor restarts.
 report=$(python3 - "$data/dropshipper.db" <<'PY'
