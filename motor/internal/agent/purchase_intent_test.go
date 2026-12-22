@@ -94,6 +94,34 @@ func TestOrderQuantityIsAnOrder(t *testing.T) {
 	}
 }
 
+// The exact exchange reported from WhatsApp: the customer orders with
+// "mándeme…" and answers the AI's "¿Me confirmas que quieres…?" with
+// "te confirmo sí". Every one of those must count as acceptance.
+func TestPurchaseIntentAcceptsPoliteOrdersAndTypoConfirmations(t *testing.T) {
+	products := []catalog.Product{{SKU: "HELI", Name: "Helicóptero volador inteligente"}}
+	for _, body := range []string{"mandeme un helicopero", "mándeme un helicóptero", "mandenme uno"} {
+		if !purchaseIntent([]store.Message{{Sender: store.SenderCustomer, Body: body}}, products) {
+			t.Errorf("%q: es un pedido", body)
+		}
+	}
+	history := []store.Message{
+		{Sender: store.SenderCustomer, Body: "¿Cuánto vale?"},
+		{Sender: store.SenderAI, Body: "Con gusto. ¿Me confirmas que quieres 1 helicóptero volador inteligente por $59.900?"},
+		{Sender: store.SenderCustomer, Body: "te confirmo si"},
+	}
+	if !purchaseIntent(history, products) {
+		t.Error("«te confirmo si» tras la pregunta del agente debía contar como aceptación")
+	}
+	data := []store.Message{
+		{Sender: store.SenderCustomer, Body: "quiero"},
+		{Sender: store.SenderAI, Body: "¿Me confirmas la dirección del pedido?"},
+		{Sender: store.SenderCustomer, Body: "sí"},
+	}
+	if acceptedPurchaseQuestion(data, productWords("sí")) {
+		t.Error("una pregunta por la dirección no es pregunta de compra")
+	}
+}
+
 func TestPrematureDataRequestAllowsOnlyNecessaryMunicipality(t *testing.T) {
 	if !prematureDataRequest("¿Me compartes tu correo y teléfono?", "cuanto vale") {
 		t.Fatal("no detecta datos personales")

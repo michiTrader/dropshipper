@@ -26,7 +26,10 @@ func isOpen(o store.Order) bool {
 // with its real status. This is the truth: it overrides anything said earlier
 // in the chat, because an order can change state (cancelled, rejected, shipped)
 // after the AI talked about it.
-func orderStateText(orders []store.Order) string {
+func orderStateText(orders []store.Order, missing func(store.Order) []string) string {
+	if missing == nil {
+		missing = sales.Missing
+	}
 	if len(orders) == 0 {
 		return "Sin pedidos todavía.\n"
 	}
@@ -61,7 +64,7 @@ func orderStateText(orders []store.Order) string {
 		}
 	}
 	if open != nil {
-		if m := sales.Missing(*open); len(m) > 0 {
+		if m := missing(*open); len(m) > 0 {
 			fmt.Fprintf(&b, "Datos que faltan del pedido abierto #%d: %s (pídelos como indican las reglas de datos del pedido)\n", open.ID, strings.Join(m, ", "))
 		}
 		if open.Status == store.OrderDraft {

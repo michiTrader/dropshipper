@@ -551,6 +551,26 @@ func (s *Service) missingFor(o store.Order) []string {
 			}
 		}
 	}
+	// The department comes from the city: asking for it before the city only
+	// confuses the customer (unless the policy always asks for it).
+	if p.Departamento != config.PedidoDepartamentoSiempre {
+		hasCity := false
+		for _, v := range m {
+			if v == "ciudad o municipio" {
+				hasCity = true
+				break
+			}
+		}
+		if hasCity {
+			out := make([]string, 0, len(m))
+			for _, v := range m {
+				if v != "departamento" {
+					out = append(out, v)
+				}
+			}
+			m = out
+		}
+	}
 	return m
 }
 

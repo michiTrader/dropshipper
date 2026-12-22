@@ -334,6 +334,17 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 				out.Bubbles = format("Con gusto te ayudo. ¿Quieres hacer el pedido o prefieres resolver alguna duda primero?")
 				return out, nil
 			}
+			// The customer already accepted buying: asking to confirm the
+			// purchase again is the double-confirmation loop customers complain
+			// about. Nudge the model to save the data and ask for what is missing.
+			if ready && !called["guardar_datos_pedido"] && !called["confirmar_pedido"] && !called["cancelar_pedido"] && !customerSaidYesToSummary(history) && round < MaxToolRounds && nudges < 2 {
+				if words := productWords(m.Content); purchaseQuestion.MatchString(words) && !personalField.MatchString(words) && !locationField.MatchString(words) && !strings.Contains(words, "datos") {
+					nudges++
+					s.Store.Audit(ctx, phone, "sistema", "correccion_ia", "repitió la confirmación de compra: "+truncate(m.Content, 120))
+					msgs = append(msgs, llm.Message{Role: "assistant", Content: m.Content}, llm.Message{Role: "user", Content: "[Aviso interno] El cliente ya aceptó comprar: no le preguntes otra vez si quiere hacer el pedido. Llama guardar_datos_pedido con lo que ya sabes y pide en un solo mensaje los datos que faltan."})
+					continue
+				}
+			}
 			if !called["guardar_datos_pedido"] && !called["confirmar_pedido"] && !called["cancelar_pedido"] && !out.Escalated {
 				var usage llm.Usage
 				original := m.Content
@@ -720,7 +731,11 @@ Ayudar al cliente a tomar una decisión informada: entender su consulta, present
 		fmt.Fprintf(&b, "Tus notas sobre este cliente: %s\n", c.Notes)
 	}
 	orders, _ := s.Store.ConversationOrders(ctx, c.Phone)
-	b.WriteString(orderStateText(orders))
+	var missingFn func(store.Order) []string
+	if s.Sales != nil {
+		missingFn = s.Sales.MissingFields
+	}
+	b.WriteString(orderStateText(orders, missingFn))
 	return b.String()
 }
 

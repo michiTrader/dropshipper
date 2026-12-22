@@ -106,3 +106,19 @@ func TestPolicyFormatoPasosAsksOneStepAtATime(t *testing.T) {
 		t.Fatalf("por pasos debía preguntar solo la dirección: %s", answer)
 	}
 }
+
+// The department is deduced from the city, so it is not asked before the city.
+func TestMissingDoesNotAskDepartmentBeforeCity(t *testing.T) {
+	r := policyRig(t, nil)
+	res := draftFor(t, r, "573001110009", sales.DraftInput{Name: "Ana", Address: "Calle 10 # 20-30"})
+	faltan := strings.Join(res.Missing, ",")
+	if strings.Contains(faltan, "departamento") || !strings.Contains(faltan, "ciudad") {
+		t.Fatalf("sin ciudad no debía pedir departamento: %v", res.Missing)
+	}
+	r2 := policyRig(t, func(n *config.Negocio) { n.Pedidos.Departamento = config.PedidoDepartamentoSiempre })
+	res2 := draftFor(t, r2, "573001110010", sales.DraftInput{Name: "Ana", Address: "Calle 10 # 20-30"})
+	faltan2 := strings.Join(res2.Missing, ",")
+	if !strings.Contains(faltan2, "departamento") || !strings.Contains(faltan2, "ciudad") {
+		t.Fatalf("con la política de pedir departamento debía listar ambos: %v", res2.Missing)
+	}
+}
