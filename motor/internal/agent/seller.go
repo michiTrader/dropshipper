@@ -813,27 +813,11 @@ func deliveryTime(p catalog.Product, risk string) string {
 // customer answers everything at once instead of one question per turn. It
 // follows the store's order-data policy (see config.PedidosConf).
 func orderDataList(o store.Order, has bool, p config.PedidosConf) string {
-	var items []string
-	if !has || strings.TrimSpace(o.CustomerName) == "" {
-		if p.NombreCompleto {
-			items = append(items, "Nombre y apellido")
-		} else {
-			items = append(items, "Nombre")
-		}
+	name, city, department, address, neighborhood, email := "", "", "", "", "", ""
+	if has {
+		name, city, department, address, neighborhood, email = o.CustomerName, o.City, o.Department, o.Address, o.Neighborhood, o.Email
 	}
-	if !has || strings.TrimSpace(o.City) == "" {
-		items = append(items, "Ciudad")
-	}
-	if !has || strings.TrimSpace(o.Address) == "" {
-		items = append(items, "Dirección donde te quede fácil recibirlo")
-	}
-	if p.PideDepartamento() && (!has || strings.TrimSpace(o.Department) == "") {
-		items = append(items, "Departamento")
-	}
-	if p.Barrio == config.PedidoBarrioSiempre && (!has || strings.TrimSpace(o.Neighborhood) == "") {
-		items = append(items, "Barrio")
-	}
-	return "Para enviarte el pedido necesito estos datos:\n• " + strings.Join(items, "\n• ")
+	return p.AskMessage(p.AskList(name, city, department, address, neighborhood, email))
 }
 
 func toJSON(v any) string {

@@ -501,10 +501,8 @@ func (s *Service) SetCarrier(ctx context.Context, orderID int64, carrierID, by s
 	return o, err
 }
 
-var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$`)
-
 // ValidEmail is a pragmatic syntax check (the customer types it in a chat).
-func ValidEmail(v string) bool { return emailRe.MatchString(strings.TrimSpace(v)) }
+func ValidEmail(v string) bool { return config.ValidEmail(v) }
 
 // Missing lists the required fields still empty.
 //

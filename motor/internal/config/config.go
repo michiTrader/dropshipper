@@ -466,22 +466,7 @@ func (n *Negocio) ApplyDefaults() {
 		n.Persona.Rol = "asesora de ventas"
 	}
 	n.Persona.Instrucciones = NormalizeInstrucciones(n.Persona.Instrucciones)
-	n.Pedidos.CorreoGenerico = strings.TrimSpace(n.Pedidos.CorreoGenerico)
-	switch n.Pedidos.Departamento {
-	case PedidoDepartamentoSiempre:
-	default:
-		n.Pedidos.Departamento = PedidoDepartamentoAuto
-	}
-	switch n.Pedidos.Barrio {
-	case PedidoBarrioSiempre, PedidoBarrioNunca:
-	default:
-		n.Pedidos.Barrio = PedidoBarrioAuto
-	}
-	switch n.Pedidos.Formato {
-	case PedidoFormatoPasos:
-	default:
-		n.Pedidos.Formato = PedidoFormatoLista
-	}
+	n.Pedidos.Normalize()
 	if n.Pagos.Metodo == "" {
 		n.Pagos.Metodo = "manual"
 	}

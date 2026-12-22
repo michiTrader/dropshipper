@@ -248,6 +248,21 @@ func (s *Settings) Validate() error {
 		}
 	}
 	n := &s.Negocio
+	switch n.Pedidos.Departamento {
+	case "", config.PedidoDepartamentoAuto, config.PedidoDepartamentoSiempre:
+	default:
+		return errors.New("la opción de departamento de los pedidos no es válida (auto o siempre)")
+	}
+	switch n.Pedidos.Barrio {
+	case "", config.PedidoBarrioAuto, config.PedidoBarrioSiempre, config.PedidoBarrioNunca:
+	default:
+		return errors.New("la opción de barrio de los pedidos no es válida (auto, siempre o nunca)")
+	}
+	switch n.Pedidos.Formato {
+	case "", config.PedidoFormatoLista, config.PedidoFormatoPasos:
+	default:
+		return errors.New("el formato de la petición de datos no es válido (lista o pasos)")
+	}
 	n.ApplyDefaults()
 	if err := n.Persona.ValidatePreferences(); err != nil {
 		return err

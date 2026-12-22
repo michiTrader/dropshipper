@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Order-data policy values (negocio.pedidos). They are declared options, not
 // free text: the panel offers them and the engine only understands these.
@@ -32,6 +35,27 @@ func (p PedidosConf) PideCorreo() bool {
 // PideDepartamento reports whether the department is asked instead of deduced.
 func (p PedidosConf) PideDepartamento() bool {
 	return p.Departamento == PedidoDepartamentoSiempre
+}
+
+// Normalize replaces unknown or empty values with the default behaviour, so a
+// config written by hand or by an older version never breaks the engine.
+func (p *PedidosConf) Normalize() {
+	p.CorreoGenerico = strings.TrimSpace(p.CorreoGenerico)
+	switch p.Departamento {
+	case PedidoDepartamentoSiempre:
+	default:
+		p.Departamento = PedidoDepartamentoAuto
+	}
+	switch p.Barrio {
+	case PedidoBarrioSiempre, PedidoBarrioNunca:
+	default:
+		p.Barrio = PedidoBarrioAuto
+	}
+	switch p.Formato {
+	case PedidoFormatoPasos:
+	default:
+		p.Formato = PedidoFormatoLista
+	}
 }
 
 // Prompt returns the order-data rules for the seller's system prompt. They are
@@ -109,4 +133,76 @@ func (p PedidosConf) AskInstruction(missing []string) string {
 	b.WriteString(strings.Join(missing, ", "))
 	b.WriteString(".")
 	return b.String()
+}
+
+var pedidosEmailRe = regexp.MustCompile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9\\-]+(\\.[A-Za-z0-9\\-]+)*\\.[A-Za-z]{2,}$")
+
+// ValidEmail is a pragmatic syntax check for the emails stored in settings.
+func ValidEmail(v string) bool { return pedidosEmailRe.MatchString(strings.TrimSpace(v)) }
+
+// AskList returns the labels of the order data the seller still has to ask
+// for, in order. Empty values mean "not known yet" (a new customer). The
+// email is only asked when the policy turns the generic one off.
+func (p PedidosConf) AskList(name, city, department, address, neighborhood, email string) []string {
+	var items []string
+	if strings.TrimSpace(name) == "" {
+		if p.NombreCompleto {
+			items = append(items, "Nombre y apellido")
+		} else {
+			items = append(items, "Nombre")
+		}
+	}
+	if strings.TrimSpace(city) == "" {
+		items = append(items, "Ciudad")
+	}
+	if strings.TrimSpace(address) == "" {
+		items = append(items, "Dirección donde te quede fácil recibirlo")
+	}
+	if p.PideDepartamento() && strings.TrimSpace(department) == "" {
+		items = append(items, "Departamento")
+	}
+	if p.Barrio == PedidoBarrioSiempre && strings.TrimSpace(neighborhood) == "" {
+		items = append(items, "Barrio")
+	}
+	if p.PideCorreo() && strings.TrimSpace(email) == "" {
+		items = append(items, "Correo electrónico")
+	}
+	return items
+}
+
+// AskMessage is the short list the seller sends for the missing data.
+func (p PedidosConf) AskMessage(items []string) string {
+	return "Para enviarte el pedido necesito estos datos:\n• " + strings.Join(items, "\n• ")
+}
+
+// PedidosPreview is what the panel shows before saving a policy: the message
+// the seller would send to a customer who has not given any data yet, what
+// the engine fills in by itself and a warning when the policy has a gap.
+type PedidosPreview struct {
+	Mensaje  string   `json:"mensaje"`
+	Completa []string `json:"completa"`
+	Aviso    string   `json:"aviso"`
+}
+
+// Preview renders this policy as the owner sees it in the panel.
+func (p PedidosConf) Preview() PedidosPreview {
+	prev := PedidosPreview{Mensaje: p.AskMessage(p.AskList("", "", "", "", "", ""))}
+	prev.Completa = append(prev.Completa, "celular: el de este WhatsApp")
+	if !p.PideDepartamento() {
+		prev.Completa = append(prev.Completa, "departamento: se deduce de la ciudad")
+	}
+	if p.PideCorreo() {
+		prev.Completa = append(prev.Completa, "correo: lo pide al cliente")
+	} else {
+		prev.Completa = append(prev.Completa, "correo: "+strings.TrimSpace(p.CorreoGenerico))
+	}
+	switch {
+	case p.PedirCorreo:
+		prev.Aviso = "Sofía pedirá el correo al cliente; el correo genérico no se usará."
+	case strings.TrimSpace(p.CorreoGenerico) == "":
+		prev.Aviso = "Sin correo genérico, el motor pedirá el correo al cliente."
+	case !ValidEmail(p.CorreoGenerico):
+		prev.Aviso = "Ese correo genérico no parece válido: mientras tanto el motor pedirá el correo al cliente."
+	}
+	return prev
 }

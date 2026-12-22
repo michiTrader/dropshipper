@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,6 +31,8 @@ func newWompi(c config.WompiConfig) *payments.Wompi {
 func (s *Server) settingsRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/ajustes", s.getSettings)
 	api.HandleFunc("PUT /api/ajustes/negocio", s.putNegocio)
+	api.HandleFunc("POST /api/ajustes/pedidos/vista-previa", s.previewPedidos)
+	api.HandleFunc("POST /api/ajustes/pedidos/deshacer", s.undoPedidos)
 	api.HandleFunc("PUT /api/ajustes/general", s.putGeneral)
 	api.HandleFunc("PUT /api/ajustes/whatsapp", s.putWhatsApp)
 	api.HandleFunc("DELETE /api/ajustes/whatsapp", s.delWhatsApp)
@@ -153,8 +157,97 @@ func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
 		if s.Engine != nil && before.Conversacion.ModoManualAsistido && !after.Conversacion.ModoManualAsistido {
 			resumed = s.Engine.ResumeRealChats(r.Context())
 		}
+		if before.Pedidos != after.Pedidos {
+			s.rememberPedidos(r.Context(), before.Pedidos, after.Pedidos)
+		}
 		writeJSON(w, 200, map[string]any{"ok": true, "chats_devueltos": resumed})
 	}
+}
+
+// pedidosAnteriorKey keeps the order-data policy that was in force before the
+// last change, so the panel can undo it.
+const pedidosAnteriorKey = "pedidos_anterior"
+
+// rememberPedidos stores the policy that was replaced and records the change
+// in the audit trail with plain words.
+func (s *Server) rememberPedidos(ctx context.Context, previous, next config.PedidosConf) {
+	if raw, err := json.Marshal(previous); err == nil {
+		_ = s.Store.SetSettingQuiet(ctx, pedidosAnteriorKey, string(raw))
+	}
+	s.Store.Audit(ctx, "", "dueno", "politica_pedidos", pedidosSummary(previous)+" → "+pedidosSummary(next))
+}
+
+// pedidosSummary describes a policy in one audit-friendly line.
+func pedidosSummary(p config.PedidosConf) string {
+	nombre := "solo nombre"
+	if p.NombreCompleto {
+		nombre = "nombre y apellido"
+	}
+	correo := "genérico " + p.CorreoGenerico
+	if p.PideCorreo() {
+		correo = "se pide al cliente"
+	}
+	return fmt.Sprintf("%s; departamento %s; barrio %s; correo %s; formato %s", nombre, p.Departamento, p.Barrio, correo, p.Formato)
+}
+
+func (s *Server) pedidosAnterior(ctx context.Context) (config.PedidosConf, error) {
+	var p config.PedidosConf
+	raw, err := s.Store.GetSetting(ctx, pedidosAnteriorKey)
+	if err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return p, err
+	}
+	p.Normalize()
+	return p, nil
+}
+
+// previewPedidos shows the policy the panel is editing, without saving it.
+func (s *Server) previewPedidos(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Pedidos *config.PedidosConf `json:"pedidos"`
+	}
+	if err := readJSON(r, &in); err != nil || in.Pedidos == nil {
+		writeErr(w, errors.New("envía la política de datos a probar"))
+		return
+	}
+	p := *in.Pedidos
+	p.Normalize()
+	prev := p.Preview()
+	out := map[string]any{"mensaje": prev.Mensaje, "completa": prev.Completa, "aviso": prev.Aviso}
+	if before, err := s.pedidosAnterior(r.Context()); err == nil {
+		out["anterior"] = before
+	}
+	writeJSON(w, 200, out)
+}
+
+// undoPedidos restores the order-data policy in force before the last change.
+// The replaced policy is kept, so pressing again toggles back.
+func (s *Server) undoPedidos(w http.ResponseWriter, r *http.Request) {
+	prev, err := s.pedidosAnterior(r.Context())
+	if err != nil {
+		writeErr(w, errors.New("No hay ningún cambio reciente de los datos del pedido para deshacer"))
+		return
+	}
+	var replaced config.PedidosConf
+	ok := s.update(w, r, func(st *settings.Settings) error {
+		if c := strings.TrimSpace(prev.CorreoGenerico); c != "" && !sales.ValidEmail(c) {
+			return errors.New("El correo genérico anterior no es válido; corrígelo antes de deshacer")
+		}
+		replaced = st.Negocio.Pedidos
+		n := st.Negocio
+		n.Pedidos = prev
+		st.Negocio = n
+		return nil
+	})
+	if !ok {
+		return
+	}
+	if replaced != prev {
+		s.rememberPedidos(r.Context(), replaced, prev)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "pedidos": s.Settings.Get().Negocio.Pedidos})
 }
 
 func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {

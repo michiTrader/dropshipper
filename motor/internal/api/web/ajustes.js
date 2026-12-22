@@ -103,6 +103,37 @@ async function renderAjustes() {
         <p class="small muted">Siempre debe reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona. Estas reglas no se pueden cambiar aquí.</p>
       </div>
 
+      <div class="card" style="margin-top:16px" id="pedidosCard"><div class="card-head"><span class="ico">${ic('list', 18)}</span><div><h3>Datos que pide Sofía</h3><div class="desc">Cuando un cliente acepta comprar, Sofía pide estos datos. Elige qué pide y con qué se completa el pedido; la vista previa se actualiza al instante.</div></div></div>
+        <div class="fgrid">
+          ${sw('pedidos_nombre_completo', 'Nombre y apellido', 'Apagado: Sofía pide solo el nombre.', pe.nombre_completo)}${sw('pedidos_pedir_correo', 'Pedir correo al cliente', 'Apagado: se usa el correo genérico de abajo.', pe.pedir_correo)}
+          ${fld('pedidos_correo_generico', 'Correo genérico de los pedidos', pe.correo_generico, { ph: 'pedidos@mitienda.com', type: 'email', help: 'Va a Dropi cuando el cliente no da correo. Si lo dejas vacío, Sofía lo pedirá.' })}
+          <label class="field"><span>Departamento</span><select name="pedidos_departamento">
+            <option value="auto" ${pe.departamento !== 'siempre' ? 'selected' : ''}>Se deduce de la ciudad (recomendado)</option>
+            <option value="siempre" ${pe.departamento === 'siempre' ? 'selected' : ''}>Preguntarlo siempre</option>
+          </select></label>
+          <label class="field"><span>Barrio</span><select name="pedidos_barrio">
+            <option value="auto" ${pe.barrio !== 'siempre' && pe.barrio !== 'nunca' ? 'selected' : ''}>Solo donde hay reglas de barrio (recomendado)</option>
+            <option value="siempre" ${pe.barrio === 'siempre' ? 'selected' : ''}>Preguntarlo siempre</option>
+            <option value="nunca" ${pe.barrio === 'nunca' ? 'selected' : ''}>No preguntarlo</option>
+          </select></label>
+          <label class="field"><span>Formato de la petición</span><select name="pedidos_formato">
+            <option value="lista" ${pe.formato !== 'pasos' ? 'selected' : ''}>Lista en un solo mensaje (recomendado)</option>
+            <option value="pasos" ${pe.formato === 'pasos' ? 'selected' : ''}>Por pasos, de a uno o dos datos</option>
+          </select></label>
+        </div>
+        <div style="margin-top:12px;background:var(--inset);border-radius:16px;padding:14px">
+          <div class="small muted">Así pediría Sofía los datos:</div>
+          <pre id="pedidosPreviewMsg" style="white-space:pre-wrap;margin:8px 0 4px;font-family:inherit">Cargando vista previa…</pre>
+          <div class="small muted" id="pedidosPreviewAuto"></div>
+          <div class="small" id="pedidosPreviewNote" aria-live="polite"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <a class="btn small" href="#simulador" title="Guarda primero para probar la política en el Simulador">${ic('flask', 14)} Probar en el Simulador</a>
+          <button type="button" class="btn small" id="pedidosUndo" hidden>Deshacer último cambio</button>
+        </div>
+        <p class="small muted">Nombre, ciudad y dirección no se pueden quitar: sin ellos la transportadora no entrega. El celular es siempre el de WhatsApp y la cédula nunca se pide.</p>
+      </div>
+
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('bot', 18)}</span><div><h3>Respuestas de la IA</h3><div class="desc">Elige si Sofía responde sola a los clientes o si revisas cada respuesta antes de enviarla.</div></div></div>
         <div class="fgrid">
           <label class="field"><span>Modo de respuesta</span><select name="modo_respuesta" ${forzado ? 'disabled' : ''}>
@@ -133,7 +164,6 @@ async function renderAjustes() {
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('truck', 18)}</span><div><h3>Despacho y avisos</h3></div></div>
         <div class="fgrid">
           <label class="field"><span>Cómo se crean las órdenes en Dropi</span><select name="dropi_modo"><option value="manual" ${d.modo !== 'api' ? 'selected' : ''}>Manual: copio los datos y registro la guía</option><option value="api" ${d.modo === 'api' ? 'selected' : ''}>Por API (requiere token de integraciones de Dropi)</option></select></label>
-          ${fld('correo_generico', 'Correo genérico de los pedidos', pe.correo_generico, { ph: 'pedidos@mitienda.com', type: 'email', help: 'La IA ya no pide correo: si el cliente no da uno, se usa este. Si lo dejas vacío, la IA sí lo pedirá.' })}
           ${fld('whatsapp_dueno', 'Tu WhatsApp para avisos (opcional)', nt.whatsapp_dueno, { ph: '573001234567', help: 'Recibes avisos de pedidos nuevos y de clientes que piden una persona. Solo llega si escribiste al número del negocio en las últimas 24 h.' })}
         </div></div>
 
@@ -162,6 +192,46 @@ async function renderAjustes() {
 
   const settingsForm = $('#ajForm');
   refreshPersonaExamples(settingsForm);
+  const pedidosPreview = $('#pedidosPreviewMsg');
+  const pedidosAuto = $('#pedidosPreviewAuto');
+  const pedidosNote = $('#pedidosPreviewNote');
+  const pedidosUndo = $('#pedidosUndo');
+  const pedidosPolicy = () => ({
+    pedidos: {
+      correo_generico: (settingsForm.elements.namedItem('pedidos_correo_generico').value || '').trim(),
+      nombre_completo: settingsForm.elements.namedItem('pedidos_nombre_completo').checked,
+      departamento: settingsForm.elements.namedItem('pedidos_departamento').value,
+      barrio: settingsForm.elements.namedItem('pedidos_barrio').value,
+      pedir_correo: settingsForm.elements.namedItem('pedidos_pedir_correo').checked,
+      formato: settingsForm.elements.namedItem('pedidos_formato').value,
+    },
+  });
+  let pedidosTimer = 0;
+  const refreshPedidosPreview = async () => {
+    if (!pedidosPreview) return;
+    try {
+      const res = await post('/api/ajustes/pedidos/vista-previa', pedidosPolicy());
+      pedidosPreview.textContent = res.mensaje;
+      pedidosAuto.textContent = 'Completa el motor solo: ' + (res.completa || []).join(' · ') + '.';
+      pedidosNote.textContent = res.aviso || 'Listo: el motor aplicará esta política tal como se ve.';
+      pedidosNote.style.color = res.aviso ? 'var(--warn)' : 'var(--ok)';
+      if (pedidosUndo) pedidosUndo.hidden = !res.anterior;
+    } catch (err) { pedidosPreview.textContent = err.message; }
+  };
+  const schedulePedidosPreview = () => { clearTimeout(pedidosTimer); pedidosTimer = setTimeout(refreshPedidosPreview, 200); };
+  settingsForm.addEventListener('input', e => { if ((e.target.name || '').startsWith('pedidos_')) schedulePedidosPreview(); });
+  settingsForm.addEventListener('change', e => { if ((e.target.name || '').startsWith('pedidos_')) schedulePedidosPreview(); });
+  refreshPedidosPreview();
+  if (pedidosUndo) pedidosUndo.onclick = () => {
+    if (!confirm('¿Deshacer el último cambio de los datos que pide Sofía?')) return;
+    return busy(pedidosUndo, async () => {
+      try {
+        await post('/api/ajustes/pedidos/deshacer', {});
+        toast('Cambio deshecho. Sofía vuelve a pedir los datos como antes.');
+        renderAjustes();
+      } catch (err) { toast(err.message, true); }
+    });
+  };
   const modoSelect = settingsForm.elements.namedItem('modo_respuesta');
   const modoManual = () => forzado || modoSelect.value === 'manual';
   const setSwitchText = (name, text) => { const span = settingsForm.elements.namedItem(name)?.closest('label')?.querySelector('span'); if (span) span.textContent = text; };
@@ -229,7 +299,7 @@ async function renderAjustes() {
       autonomia: { auto_aprobar_pedidos: !manual && ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
-      pedidos: { correo_generico: (g.correo_generico || '').trim() },
+      pedidos: { correo_generico: (g.pedidos_correo_generico || '').trim(), nombre_completo: ck('pedidos_nombre_completo'), departamento: g.pedidos_departamento, barrio: g.pedidos_barrio, pedir_correo: ck('pedidos_pedir_correo'), formato: g.pedidos_formato },
       conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
     };
     await busy(e.submitter, async () => {
@@ -240,6 +310,7 @@ async function renderAjustes() {
           : n ? `Ajustes guardados. Sofía responde sola; ${n} ${n === 1 ? 'chat volvió' : 'chats volvieron'} a la IA.`
           : 'Ajustes guardados. Sofía responde sola.');
         refreshBadges();
+        refreshPedidosPreview();
       } catch (err) { toast(err.message, true); }
     });
   };
