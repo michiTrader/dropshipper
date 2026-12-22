@@ -20,6 +20,9 @@ func (e *Engine) runFollowups(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	if !cfg.WithinSeguimientoHours(now) {
+		return
+	}
 	list, err := e.Store.DueFollowups(ctx, now.Add(-time.Duration(cfg.SeguimientoMinutos)*time.Minute), cfg.SeguimientoDesde, now.Add(-24*time.Hour))
 	if err != nil {
 		e.Log.Printf("buscar seguimientos: %v", err)
@@ -61,8 +64,11 @@ func (e *Engine) sendFollowup(ctx context.Context, f store.Followup) {
 	if !interested {
 		return
 	}
-	const body = "Hola, ¿sigues interesado o te quedó alguna duda?"
+	body := cfg.SeguimientoCuerpo()
 	now := time.Now()
+	if !cfg.WithinSeguimientoHours(now) {
+		return
+	}
 	id, err := e.Store.ClaimFollowup(ctx, f, body, now, now.Add(-time.Duration(cfg.SeguimientoMinutos)*time.Minute), cfg.SeguimientoDesde, now.Add(-24*time.Hour))
 	if err != nil || id == 0 {
 		return

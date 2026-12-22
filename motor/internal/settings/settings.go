@@ -267,6 +267,9 @@ func (s *Settings) Validate() error {
 	if err := n.Persona.ValidatePreferences(); err != nil {
 		return err
 	}
+	if err := n.Mensajes.Validate(); err != nil {
+		return err
+	}
 	if n.Pagos.Metodo != "manual" && n.Pagos.Metodo != "wompi" {
 		return errors.New("el método de pago debe ser 'manual' o 'wompi'")
 	}

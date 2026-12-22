@@ -144,6 +144,9 @@ func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
 			return errors.New("El correo genérico de los pedidos no parece válido (ejemplo: pedidos@mitienda.com)")
 		}
 		n.Pedidos.CorreoGenerico = strings.TrimSpace(n.Pedidos.CorreoGenerico)
+		if err := n.Mensajes.Validate(); err != nil {
+			return err
+		}
 		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
 		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
 			n.Conversacion.SeguimientoDesde = time.Now().UTC()

@@ -70,7 +70,7 @@ function refreshPersonaExamples(form) {
 }
 
 async function renderAjustes() {
-  const [cfg, status, zonas] = await Promise.all([api('/api/ajustes'), api('/api/estado'), api('/api/zonas')]);
+  const [cfg, status, zonas, productos] = await Promise.all([api('/api/ajustes'), api('/api/estado'), api('/api/zonas'), api('/api/productos')]);
   const manual = status.modo_manual_nube === true;
   const forzado = status.modo_manual_servidor === true;
   const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {}; const pe = n.pedidos || {};
@@ -152,6 +152,15 @@ async function renderAjustes() {
           <label class="field"><span>Espera antes de aprobar (minutos)</span><input name="auto_espera_minutos" type="number" min="0" max="1440" required value="${a.auto_espera_minutos ?? 10}"><small>Tiempo para que el cliente pueda cancelar antes de que la IA apruebe el pedido. Con 0, la aprobación automática es inmediata.</small></label>
           ${sw('auto_solo_contraentrega', 'Solo contraentrega', 'No aprueba solas las que requieren anticipo.', a.auto_solo_contraentrega)}
           ${sw('auto_solo_riesgo_normal', 'Solo zonas de riesgo normal', 'Las zonas lejanas o difíciles siempre pasan por ti.', a.auto_solo_riesgo_normal)}
+        </div>
+        <div style="margin-top:14px;background:var(--inset);border-radius:16px;padding:14px"><h4 style="margin:0 0 8px">Probar: ¿este pedido se aprobaría solo?</h4>
+          <div class="fgrid c3">
+            <label class="field"><span>Producto</span><select id="autoSimSku"></select></label>
+            <label class="field"><span>Oferta</span><select id="autoSimOffer"></select></label>
+            <label class="field"><span>Ciudad o municipio</span><input id="autoSimCity" type="text" placeholder="Medellín"></label>
+          </div>
+          <button type="button" class="btn small" id="autoSimBtn">Probar aprobación</button>
+          <div id="autoSimResult"></div>
         </div></div>
 
       <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('dollar', 18)}</span><div><h3>Supuestos financieros</h3><div class="desc">Con ellos se calcula la ganancia esperada y cuánto puedes pagar por anuncio. Aplican a todos los productos.</div></div></div>
@@ -180,6 +189,15 @@ async function renderAjustes() {
         <div class="fgrid">
           <label class="switch"><input name="seguimiento_activo" type="checkbox" ${!manual && c.seguimiento_activo ? 'checked' : ''} ${manual ? 'disabled' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>${manual ? 'No disponible en modo manual asistido.' : 'Envía un recordatorio dentro de las 24 horas.'}</span></div></label>
           <label class="field"><span>Esperar (minutos)</span><input name="seguimiento_minutos" type="number" min="1" max="1439" required value="${c.seguimiento_minutos || 120}"><small>120 minutos equivalen a 2 horas.</small></label>
+          <label class="field"><span>Mensaje del recordatorio</span><input name="seguimiento_texto" type="text" maxlength="300" value="${esc(c.seguimiento_texto || '')}" placeholder="Hola, ¿sigues interesado o te quedó alguna duda?"><small>Déjalo vacío para usar el texto de siempre.</small></label>
+          <label class="field"><span>Desde qué hora se puede enviar</span><input name="seguimiento_hora_inicio" type="number" min="0" max="23" value="${c.seguimiento_hora_inicio ?? 0}"><small>Hora de Colombia. Con 0 y 24 se envía a cualquier hora.</small></label>
+          <label class="field"><span>Hasta qué hora se puede enviar</span><input name="seguimiento_hora_fin" type="number" min="1" max="24" value="${c.seguimiento_hora_fin ?? 24}"><small>Fuera de este horario el recordatorio espera; si pasan 24 horas ya no se envía.</small></label>
+        </div></div>
+
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('chat', 18)}</span><div><h3>Mensajes automáticos</h3><div class="desc">Textos que se envían solos al cliente. Puedes cambiarlos; las llaves entre corchetes se reemplazan por el dato real.</div></div></div>
+        <div class="fgrid">
+          <label class="field"><span>Pedido aprobado</span><textarea name="mensaje_pedido_confirmado" rows="3" maxlength="500">${esc((n.mensajes && n.mensajes.pedido_confirmado) || '')}</textarea><small>Se envía cuando apruebas el pedido. Puedes usar {nombre} y {producto}.</small></label>
+          <label class="field"><span>Pago recibido</span><textarea name="mensaje_pago_recibido" rows="3" maxlength="500">${esc((n.mensajes && n.mensajes.pago_recibido) || '')}</textarea><small>Se envía al confirmar el anticipo. Puedes usar {monto}.</small></label>
         </div></div>
 
       <div class="form-actions" style="position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:8px"><span class="spacer"></span><button class="btn primary" type="submit">Guardar ajustes</button></div>
@@ -197,6 +215,7 @@ async function renderAjustes() {
   const settingsForm = $('#ajForm');
   refreshPersonaExamples(settingsForm);
   renderZonasEditor(zonas);
+  setupAutoSim(productos);
   const pedidosPreview = $('#pedidosPreviewMsg');
   const pedidosAuto = $('#pedidosPreviewAuto');
   const pedidosNote = $('#pedidosPreviewNote');
@@ -307,7 +326,8 @@ async function renderAjustes() {
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
       pedidos: { correo_generico: (g.pedidos_correo_generico || '').trim(), nombre_completo: ck('pedidos_nombre_completo'), departamento: g.pedidos_departamento, barrio: g.pedidos_barrio, pedir_correo: ck('pedidos_pedir_correo'), formato: g.pedidos_formato },
-      conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
+      mensajes: { pedido_confirmado: (g.mensaje_pedido_confirmado || '').trim(), pago_recibido: (g.mensaje_pago_recibido || '').trim() },
+      conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos'), seguimiento_texto: (g.seguimiento_texto || '').trim(), seguimiento_hora_inicio: num('seguimiento_hora_inicio'), seguimiento_hora_fin: num('seguimiento_hora_fin') || 24 },
     };
     await busy(e.submitter, async () => {
       try {
@@ -455,6 +475,36 @@ function renderZonasEditor(z) {
         renderZonasEditor(await api('/api/zonas'));
       } catch (err) { toast(err.message, true); }
     });
+  };
+}
+
+function setupAutoSim(products) {
+  const skuSel = $('#autoSimSku'), offerSel = $('#autoSimOffer');
+  if (!skuSel || !offerSel) return;
+  const list = (products || []).filter((p) => p.activo !== false);
+  skuSel.innerHTML = list.map((p) => `<option value="${esc(p.sku)}">${esc(p.nombre)}</option>`).join('');
+  const loadOffers = async () => {
+    const sku = skuSel.value;
+    if (!sku) { offerSel.innerHTML = ''; return; }
+    try {
+      const d = await api('/api/productos/' + encodeURIComponent(sku));
+      const offers = (d.producto && d.producto.ofertas) || [];
+      offerSel.innerHTML = offers.map((o) => `<option value="${esc(o.id)}">${esc(o.etiqueta || o.id)} · ${cop(o.precio || 0)}</option>`).join('');
+    } catch (err) { offerSel.innerHTML = ''; toast(err.message, true); }
+  };
+  skuSel.onchange = loadOffers;
+  loadOffers();
+  $('#autoSimBtn').onclick = async () => {
+    const body = { producto_sku: skuSel.value, oferta_id: offerSel.value, ciudad: $('#autoSimCity').value.trim() };
+    if (!body.ciudad) { toast('Escribe una ciudad para probar.', true); return; }
+    try {
+      const res = await post('/api/autonomia/simular', body);
+      const ap = res.aprobacion || {};
+      const d = res.envio || {};
+      const carriers = (d.transportadoras_sugeridas || []).join(', ') || 'Sin transportadoras sugeridas';
+      const color = ap.aprobaria ? 'var(--ok)' : 'var(--warn)';
+      $('#autoSimResult').innerHTML = `<div class="notice info" style="margin-top:10px"><div><b style="color:${color}">${ap.aprobaria ? 'Se aprobaría sola' : 'No se aprobaría sola'}</b> — ${esc(ap.motivo || '')}<br>${esc(res.producto || '')} · ${esc(res.oferta || '')} · Total ${cop(res.total || 0)}<br>${esc(zoneLevelName(d.riesgo))} · ${esc(zonePayName(d.politica_pago))} · Anticipo ${cop(d.anticipo || 0)} · Contraentrega ${cop(d.contraentrega || 0)}<br><span class="small muted">${esc(d.motivo || '')} · Transportadoras: ${esc(carriers)}</span></div></div>`;
+    } catch (err) { toast(err.message, true); }
   };
 }
 

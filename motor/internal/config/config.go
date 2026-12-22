@@ -113,6 +113,8 @@ type Negocio struct {
 	// system prompt; the return rate and priority drive the carrier choice.
 	Transportadoras []Transportadora `yaml:"transportadoras" json:"transportadoras"`
 	Notificar       NotificarConf    `yaml:"notificar" json:"notificar"`
+	// Mensajes: textos editables de los mensajes automáticos al cliente.
+	Mensajes MensajesConf `yaml:"mensajes" json:"mensajes"`
 	// Pedidos: con qué se completa un pedido cuando el cliente no da un dato.
 	Pedidos PedidosConf `yaml:"pedidos" json:"pedidos"`
 }
@@ -198,6 +200,12 @@ type Conversacion struct {
 	SeguimientoActivo    bool      `yaml:"seguimiento_activo" json:"seguimiento_activo"`
 	SeguimientoMinutos   int       `yaml:"seguimiento_minutos" json:"seguimiento_minutos"`
 	SeguimientoDesde     time.Time `yaml:"-" json:"seguimiento_desde"`
+	// SeguimientoTexto: texto del recordatorio (vacío = el de siempre).
+	SeguimientoTexto string `yaml:"seguimiento_texto" json:"seguimiento_texto"`
+	// SeguimientoHoraInicio / SeguimientoHoraFin: ventana horaria de Colombia
+	// en horas (0 a 24 = cualquier hora).
+	SeguimientoHoraInicio int `yaml:"seguimiento_hora_inicio" json:"seguimiento_hora_inicio"`
+	SeguimientoHoraFin    int `yaml:"seguimiento_hora_fin" json:"seguimiento_hora_fin"`
 	// ModoManualAsistido: the owner reviews every answer before it is sent.
 	// Off by default: the AI answers real chats on its own.
 	ModoManualAsistido bool `yaml:"modo_manual_asistido" json:"modo_manual_asistido"`
@@ -467,6 +475,8 @@ func (n *Negocio) ApplyDefaults() {
 	}
 	n.Persona.Instrucciones = NormalizeInstrucciones(n.Persona.Instrucciones)
 	n.Pedidos.Normalize()
+	normalizeSeguimiento(&n.Conversacion)
+	normalizeMensajes(&n.Mensajes)
 	if n.Pagos.Metodo == "" {
 		n.Pagos.Metodo = "manual"
 	}

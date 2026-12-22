@@ -128,6 +128,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/zonas", s.getZones)
 	api.HandleFunc("PUT /api/zonas", s.putZones)
 	api.HandleFunc("POST /api/zonas/deshacer", s.undoZones)
+	api.HandleFunc("POST /api/autonomia/simular", s.simulateAutoApproval)
 	api.HandleFunc("GET /media/{file}", s.media)
 	mux.Handle("/api/", s.auth(api))
 	mux.Handle("/media/", s.auth(api))

@@ -802,7 +802,7 @@ func (s *Service) ConfirmPayment(ctx context.Context, orderID int64, by string) 
 	_ = s.Store.ResolvePhoneAlerts(ctx, o.Phone, store.AlertPaymentProof)
 	s.Store.Audit(ctx, o.Phone, by, "pago_confirmado", fmt.Sprintf("pedido %d anticipo %d", o.ID, o.AdvanceAmount))
 	_ = s.Store.SetStage(ctx, o.Phone, "cerrado")
-	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("Recibimos tu pago de $%s. Te avisamos por aquí cuando el pedido salga con la guía.", catalog.FormatCOP(o.AdvanceAmount)))
+	s.notifyCustomer(ctx, o.Phone, s.neg().Mensajes.PagoRecibidoTexto(catalog.FormatCOP(o.AdvanceAmount)))
 	if o.Status == store.OrderPendingApprove {
 		o = s.onReadyForApproval(ctx, o)
 	}
@@ -880,6 +880,56 @@ func (s *Service) autoApprove(ctx context.Context, id int64) (store.Order, error
 	return o, err
 }
 
+// AutoApprovalPreview explains whether an order like this one would be
+// approved automatically, and why not when it would not.
+type AutoApprovalPreview struct {
+	Aprobaria       bool   `json:"aprobaria"`
+	Motivo          string `json:"motivo"`
+	EsperaMinutos   int    `json:"espera_minutos"`
+	ModoManual      bool   `json:"modo_manual"`
+	AutoActivo      bool   `json:"auto_aprobar_activo"`
+	Total           int64  `json:"total"`
+	Riesgo          string `json:"riesgo"`
+	PoliticaPago    string `json:"politica_pago"`
+	Anticipo        int64  `json:"anticipo"`
+	Contraentrega   int64  `json:"contraentrega"`
+	CostoConfirmado bool   `json:"costo_confirmado"`
+}
+
+// PreviewAutoApproval runs the same checks the engine uses before approving an
+// order on its own, without touching it or waiting.
+func (s *Service) PreviewAutoApproval(o store.Order) AutoApprovalPreview {
+	a := s.neg().Autonomia
+	var costOk bool
+	if p, ok := s.Catalog.Get(o.ProductSKU); ok {
+		costOk = p.CostConfirmed
+	}
+	out := AutoApprovalPreview{
+		EsperaMinutos: a.AutoEsperaMinutos, ModoManual: s.Manual(), AutoActivo: a.AutoAprobarPedidos,
+		Total: o.Total, Riesgo: o.Risk, PoliticaPago: o.PaymentPolicy,
+		Anticipo: o.AdvanceAmount, Contraentrega: o.CODAmount, CostoConfirmado: costOk,
+	}
+	if out.ModoManual {
+		out.Motivo = "El modo manual asistido (o el servidor) exige tu aprobación."
+		return out
+	}
+	if !a.AutoAprobarPedidos {
+		out.Motivo = "La aprobación automática está apagada."
+		return out
+	}
+	if ok, why := s.canAutoApprove(o, a); !ok {
+		out.Motivo = "No cumple las reglas: " + why + "."
+		return out
+	}
+	out.Aprobaria = true
+	if out.EsperaMinutos > 0 {
+		out.Motivo = fmt.Sprintf("Se aprobaría sola a los %d minutos si el cliente no cancela antes.", out.EsperaMinutos)
+	} else {
+		out.Motivo = "Se aprobaría sola de inmediato."
+	}
+	return out
+}
+
 // ProcessAutoApprovals resumes eligible orders from the database after a restart.
 func (s *Service) ProcessAutoApprovals(ctx context.Context) {
 	a := s.neg().Autonomia
@@ -948,9 +998,9 @@ func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.
 	s.Store.Audit(ctx, o.Phone, by, "pedido_aprobado", fmt.Sprintf("pedido %d", o.ID))
 	name := ""
 	if f := strings.Fields(o.CustomerName); len(f) > 0 {
-		name = " " + f[0]
+		name = f[0]
 	}
-	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("¡Hola%s! ✅ Tu pedido de %s quedó confirmado y ya está en preparación. Te enviamos la guía por aquí apenas salga 📦", name, o.ProductName))
+	s.notifyCustomer(ctx, o.Phone, s.neg().Mensajes.PedidoConfirmadoTexto(name, o.ProductName))
 	return o, nil
 }
 
