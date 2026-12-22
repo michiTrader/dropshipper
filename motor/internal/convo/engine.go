@@ -69,7 +69,8 @@ type Engine struct {
 	Debounce    time.Duration
 	BubblePause time.Duration
 	ReplyWindow func() time.Duration // zero or nil means no channel-specific deadline
-	// ManualOnly is fixed at startup for the connected private pilot.
+	// ManualOnly is the startup guard of the connected private pilot. While it
+	// is set the panel cannot switch to automatic replies.
 	ManualOnly bool
 
 	mu     sync.Mutex
@@ -95,6 +96,13 @@ func (e *Engine) neg() config.Negocio {
 		return config.DefaultNegocio()
 	}
 	return e.Negocio.Get()
+}
+
+// Manual reports whether real chats must be answered by the owner. The startup
+// guard always wins; otherwise the owner chooses the mode in Ajustes and it
+// applies immediately, without restarting.
+func (e *Engine) Manual() bool {
+	return e.ManualOnly || e.neg().Conversacion.ModoManualAsistido
 }
 
 func (e *Engine) debounce() time.Duration {
@@ -252,7 +260,7 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 			e.Events.Publish(Event{Type: "contacto", Phone: in.Phone})
 		}
 	}
-	if contact.AIPaused || (e.ManualOnly && !contact.Simulated) {
+	if contact.AIPaused || (e.Manual() && !contact.Simulated) {
 		e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
 		return nil
 	}
@@ -309,7 +317,7 @@ func (e *Engine) RunPendingReplies(ctx context.Context) {
 }
 
 func (e *Engine) resumePendingReplies(ctx context.Context) {
-	if e.ManualOnly || !e.waReady() {
+	if e.Manual() || !e.waReady() {
 		return
 	}
 	pending, err := e.Store.PendingWhatsAppReplies(ctx)
@@ -412,7 +420,7 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	defer l.Unlock()
 
 	contact, err := e.Store.GetContact(ctx, phone)
-	if err != nil || contact.AIPaused || (e.ManualOnly && !contact.Simulated) {
+	if err != nil || contact.AIPaused || (e.Manual() && !contact.Simulated) {
 		return
 	}
 	pending, err := e.Store.PendingReply(ctx, phone)
@@ -573,7 +581,7 @@ func (e *Engine) OwnerSend(ctx context.Context, phone, text string) error {
 
 // SetPaused pauses ("Yo tomo") or resumes the AI for a chat.
 func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error {
-	if e.ManualOnly && !paused {
+	if e.Manual() && !paused {
 		c, err := e.Store.GetContact(ctx, phone)
 		if err != nil {
 			return err
@@ -607,10 +615,33 @@ func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error
 	return nil
 }
 
+// ResumeRealChats hands every paused real chat back to the AI. It runs when
+// the owner switches to automatic replies, so no chat stays silently waiting
+// for a draft. It returns how many chats were resumed.
+func (e *Engine) ResumeRealChats(ctx context.Context) int {
+	if e.Manual() {
+		return 0
+	}
+	contacts, err := e.Store.PausedRealContacts(ctx)
+	if err != nil {
+		e.Log.Printf("buscar chats en pausa: %v", err)
+		return 0
+	}
+	n := 0
+	for _, c := range contacts {
+		if err := e.SetPaused(ctx, c.Phone, false); err != nil {
+			e.Log.Printf("devolver el chat a la IA: %v", err)
+			continue
+		}
+		n++
+	}
+	return n
+}
+
 // NotifyCustomer implements sales.Notifier: system messages (approval,
 // tracking number, payment received) go into the chat and over WhatsApp.
 func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
-	if e.ManualOnly {
+	if e.Manual() {
 		// Preserve an auditable notice rather than sending an unsolicited system message.
 		_, _ = e.Store.AddAlert(ctx, store.Alert{Phone: phone, Kind: store.AlertInfo, Message: "Aviso pendiente de revisión manual: " + text})
 		e.Events.Publish(Event{Type: "alerta", Phone: phone})
@@ -628,7 +659,7 @@ func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
 func (e *Engine) NotifyOwner(ctx context.Context, text string) {
 	e.Events.Publish(Event{Type: "alerta", Text: text})
 	owner := strings.TrimSpace(e.neg().Notificar.WhatsAppDueno)
-	if e.ManualOnly || owner == "" || !e.waReady() {
+	if e.Manual() || owner == "" || !e.waReady() {
 		return
 	}
 	go func() {

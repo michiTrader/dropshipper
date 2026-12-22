@@ -72,6 +72,7 @@ function refreshPersonaExamples(form) {
 async function renderAjustes() {
   const [cfg, status] = await Promise.all([api('/api/ajustes'), api('/api/estado')]);
   const manual = status.modo_manual_nube === true;
+  const forzado = status.modo_manual_servidor === true;
   const n = cfg.negocio; const p = n.persona || {}; const a = n.autonomia || {}; const c = n.conversacion || {}; const f = n.finanzas || {}; const d = n.dropi || {}; const nt = n.notificar || {};
   $('#ajustes').innerHTML = `
     <div class="view-head"><div><h2>Ajustes</h2><div class="sub">Datos del negocio y reglas de funcionamiento. Los cambios se aplican al instante, sin reiniciar.</div></div></div>
@@ -99,8 +100,18 @@ async function renderAjustes() {
         <p class="small muted">Siempre debe reconocer que es IA, respetar cancelaciones y negativas, usar datos verificables y derivar reclamos a una persona. Estas reglas no se pueden cambiar aquí.</p>
       </div>
 
-      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc">${manual ? 'Modo manual asistido: revisas las respuestas y los pedidos antes de enviarlos.' : 'Configura las reglas de aprobación de pedidos.'}</div></div></div>
-        ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', manual ? 'Desactivado durante el piloto privado.' : 'Si está apagado, cada pedido espera tu aprobación.', !manual && a.auto_aprobar_pedidos, manual)}
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('bot', 18)}</span><div><h3>Respuestas de la IA</h3><div class="desc">Elige si Sofía responde sola a los clientes o si revisas cada respuesta antes de enviarla.</div></div></div>
+        <div class="fgrid">
+          <label class="field"><span>Modo de respuesta</span><select name="modo_respuesta" ${forzado ? 'disabled' : ''}>
+            <option value="automatico" ${!manual ? 'selected' : ''}>Automático: Sofía responde sola</option>
+            <option value="manual" ${manual ? 'selected' : ''}>Manual asistido: revisas cada respuesta</option>
+          </select><small>${forzado ? 'Este servidor está en modo manual asistido. El modo se cambia desde el servidor.' : 'El cambio se aplica de inmediato, sin reiniciar. Al pasar a automático, los chats que estaban en pausa vuelven a la IA.'}</small></label>
+        </div>
+        ${forzado ? '' : '<div style="margin-top:12px"><button type="button" class="btn small" id="devolverTodos">Devolver todos los chats a la IA</button><p class="small muted">Úsalo si tomaste chats y quieres que Sofía vuelva a atenderlos.</p></div>'}
+      </div>
+
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Autonomía de la IA</h3><div class="desc" id="autonomiaDesc">${manual ? 'Modo manual asistido: revisas las respuestas y los pedidos antes de enviarlos.' : 'Configura las reglas de aprobación de pedidos.'}</div></div></div>
+        ${sw('auto_aprobar_pedidos', 'Aprobar pedidos automáticamente', manual ? 'No disponible en modo manual asistido.' : 'Si está apagado, cada pedido espera tu aprobación.', !manual && a.auto_aprobar_pedidos, manual)}
         <div class="fgrid" style="margin-left:26px">
           <label class="field"><span>Valor máximo para aprobar sola (COP)</span><input name="auto_max_valor" type="text" inputmode="numeric" data-cop-field value="${groupedInteger(a.auto_max_valor || 0)}"></label>
           <label class="field"><span>Espera antes de aprobar (minutos)</span><input name="auto_espera_minutos" type="number" min="0" max="1440" required value="${a.auto_espera_minutos ?? 10}"><small>Tiempo para que el cliente pueda cancelar antes de que la IA apruebe el pedido. Con 0, la aprobación automática es inmediata.</small></label>
@@ -132,7 +143,7 @@ async function renderAjustes() {
 
       <div class="card" style="margin-top:16px"><div class="card-head"><div><h3>Seguimiento automático</h3></div></div>
         <div class="fgrid">
-          <label class="switch"><input name="seguimiento_activo" type="checkbox" ${!manual && c.seguimiento_activo ? 'checked' : ''} ${manual ? 'disabled' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>${manual ? 'Desactivado durante el piloto privado.' : 'Envía un recordatorio dentro de las 24 horas.'}</span></div></label>
+          <label class="switch"><input name="seguimiento_activo" type="checkbox" ${!manual && c.seguimiento_activo ? 'checked' : ''} ${manual ? 'disabled' : ''}><div><b>Volver a escribir si el cliente no responde</b><span>${manual ? 'No disponible en modo manual asistido.' : 'Envía un recordatorio dentro de las 24 horas.'}</span></div></label>
           <label class="field"><span>Esperar (minutos)</span><input name="seguimiento_minutos" type="number" min="1" max="1439" required value="${c.seguimiento_minutos || 120}"><small>120 minutos equivalen a 2 horas.</small></label>
         </div></div>
 
@@ -147,6 +158,37 @@ async function renderAjustes() {
 
   const settingsForm = $('#ajForm');
   refreshPersonaExamples(settingsForm);
+  const modoSelect = settingsForm.elements.namedItem('modo_respuesta');
+  const modoManual = () => forzado || modoSelect.value === 'manual';
+  const setSwitchText = (name, text) => { const span = settingsForm.elements.namedItem(name)?.closest('label')?.querySelector('span'); if (span) span.textContent = text; };
+  const applyModo = () => {
+    const m = modoManual();
+    for (const [name, off, on] of [
+      ['auto_aprobar_pedidos', 'No disponible en modo manual asistido.', 'Si está apagado, cada pedido espera tu aprobación.'],
+      ['seguimiento_activo', 'No disponible en modo manual asistido.', 'Envía un recordatorio dentro de las 24 horas.'],
+    ]) {
+      const el = settingsForm.elements.namedItem(name);
+      el.disabled = m;
+      if (m) el.checked = false;
+      setSwitchText(name, m ? off : on);
+    }
+    const desc = $('#autonomiaDesc');
+    if (desc) desc.textContent = m ? 'Modo manual asistido: revisas las respuestas y los pedidos antes de enviarlos.' : 'Configura las reglas de aprobación de pedidos.';
+  };
+  if (!forzado) modoSelect.addEventListener('change', applyModo);
+  applyModo();
+  const devolver = $('#devolverTodos');
+  if (devolver) devolver.onclick = () => {
+    if (!confirm('¿Devolver todos los chats a la IA? Sofía volverá a responder en los chats donde habías tomado el control.')) return;
+    return busy(devolver, async () => {
+      try {
+        const res = await post('/api/contactos/devolver-todos', {});
+        const n = res && Number(res.chats_devueltos) || 0;
+        toast(n ? `${n} ${n === 1 ? 'chat volvió' : 'chats volvieron'} a la IA.` : 'No había chats en pausa.');
+        refreshBadges();
+      } catch (err) { toast(err.message, true); }
+    });
+  };
   settingsForm.addEventListener('change', e => {
     if (/^(persona_|estilo_|situacion_)/.test(e.target.name || '')) refreshPersonaExamples(settingsForm);
   });
@@ -172,6 +214,7 @@ async function renderAjustes() {
   $('#ajForm').onsubmit = async (e) => {
     e.preventDefault();
     const g = formData(e.target); const ck = (k) => e.target[k].checked; const num = (k) => Number(g[k]) || 0;
+    const manual = modoManual();
     const body = {
       nombre_tienda: g.nombre_tienda.trim(), ciudad: g.ciudad.trim(),
       persona: { nombre: g.persona_nombre.trim(), rol: g.persona_rol.trim(), perfil: g.persona_perfil,
@@ -181,10 +224,17 @@ async function renderAjustes() {
       autonomia: { auto_aprobar_pedidos: !manual && ck('auto_aprobar_pedidos'), auto_espera_minutos: num('auto_espera_minutos'), auto_max_valor: Number(g.auto_max_valor.replaceAll('.', '')) || 0, auto_solo_contraentrega: ck('auto_solo_contraentrega'), auto_solo_riesgo_normal: ck('auto_solo_riesgo_normal') },
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
-      conversacion: { espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
+      conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos') },
     };
     await busy(e.submitter, async () => {
-      try { await put('/api/ajustes/negocio', body); toast('Ajustes guardados.'); refreshBadges(); } catch (err) { toast(err.message, true); }
+      try {
+        const res = await put('/api/ajustes/negocio', body);
+        const n = res && Number(res.chats_devueltos) || 0;
+        toast(manual ? 'Ajustes guardados. Sofía espera tu revisión en cada respuesta.'
+          : n ? `Ajustes guardados. Sofía responde sola; ${n} ${n === 1 ? 'chat volvió' : 'chats volvieron'} a la IA.`
+          : 'Ajustes guardados. Sofía responde sola.');
+        refreshBadges();
+      } catch (err) { toast(err.message, true); }
     });
   };
 

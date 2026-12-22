@@ -60,6 +60,12 @@ type Service struct {
 	dispatchMu sync.Mutex // serialises creating a Dropi order with cancellation
 }
 
+// Manual reports whether real orders must wait for the owner. The startup
+// guard always wins; otherwise the owner chooses the mode in Ajustes.
+func (s *Service) Manual() bool {
+	return s.ManualOnly || s.neg().Conversacion.ModoManualAsistido
+}
+
 // LockDispatch prevents a cancellation from racing the Dropi handoff.
 func (s *Service) LockDispatch() func() {
 	s.dispatchMu.Lock()
@@ -778,7 +784,7 @@ func (s *Service) onReadyForApproval(ctx context.Context, o store.Order) store.O
 }
 
 func (s *Service) canAutoApprove(o store.Order, a config.Autonomia) (bool, string) {
-	if s.ManualOnly || !a.AutoAprobarPedidos {
+	if s.Manual() || !a.AutoAprobarPedidos {
 		return false, ""
 	}
 	if p, ok := s.Catalog.Get(o.ProductSKU); !ok || !p.CostConfirmed {
@@ -807,7 +813,7 @@ func (s *Service) autoApprove(ctx context.Context, id int64) (store.Order, error
 // ProcessAutoApprovals resumes eligible orders from the database after a restart.
 func (s *Service) ProcessAutoApprovals(ctx context.Context) {
 	a := s.neg().Autonomia
-	if s.ManualOnly || !a.AutoAprobarPedidos {
+	if s.Manual() || !a.AutoAprobarPedidos {
 		return
 	}
 	orders, err := s.Store.DueAutoApprovals(ctx, s.now().Add(-time.Duration(a.AutoEsperaMinutos)*time.Minute))

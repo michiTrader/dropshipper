@@ -249,6 +249,22 @@ It refuses automatic approvals, automatic follow-up or an active ngrok tunnel
 in the saved settings before making any changes. It backs up files while the
 Motor is stopped, and restores the previous binary and network drop-in on failure.
 
+## Connected single-owner pilot — automatic replies by default
+
+`enable-real-pilot-auto.sh` installs a Motor with `CLOUD_MANUAL_ASSISTED=0` and
+leaves the reply mode to the panel: `negocio.conversacion.modo_manual_asistido`
+is off by default, so the AI answers real inbound messages. The owner switches
+between automatic and manual-assisted replies in Ajustes; the change applies
+immediately, without restarting, and switching to automatic hands the paused
+real chats back to the AI. The startup guard still wins: while a unit runs with
+`CLOUD_MANUAL_ASSISTED=1` the panel cannot select automatic replies. Manual
+assistance keeps refusing automatic approvals and automatic follow-up, so orders
+still wait for the owner. The installer backs up the previous binary and
+drop-in, verifies through the authenticated API that the server guard is off and
+that the AI and WhatsApp can answer, and restores the previous state if any
+check fails. `install-batched-release.sh` and `enable-whatsapp-cloud.sh` accept
+either explicit mode and verify the one the unit actually runs.
+
 Manual assistance is enforced at engine, sales, and API boundaries: real inbound
 messages are saved without scheduling an answer; pending replies and automatic
 follow-ups are not resumed; the owner cannot resume automatic real chat replies;

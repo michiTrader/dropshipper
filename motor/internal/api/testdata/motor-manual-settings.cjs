@@ -29,6 +29,11 @@ const source=fs.readFileSync(path.resolve(__dirname,'../web/ajustes.js'),'utf8')
     await f.onsubmit({preventDefault(){},target:f,submitter:f.querySelector('[type=submit]')});
     assert.equal(saved.autonomia.auto_aprobar_pedidos,!manual);
     assert.equal(saved.conversacion.seguimiento_activo,!manual);
+    assert.equal(saved.conversacion.modo_manual_asistido,manual);
+    // The owner switches the mode in the form: the options follow immediately.
+    f.modo_respuesta.value=manual?'automatico':'manual';
+    f.modo_respuesta.dispatchEvent(new w.Event('change'));
+    for(const key of ['auto_aprobar_pedidos','seguimiento_activo'])assert.equal(f[key].disabled,!manual);
     dom.window.close();
   }
   console.log('Manual settings: blocked automatic options and safe save verified.');

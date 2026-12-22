@@ -327,6 +327,27 @@ func (s *Store) GetContact(ctx context.Context, phone string) (Contact, error) {
 	return scanContact(s.db.QueryRowContext(ctx, `SELECT `+contactCols+` FROM contacts WHERE phone = ?`, phone))
 }
 
+// PausedRealContacts lists the real chats (not simulated, not archived) whose
+// AI is currently paused.
+func (s *Store) PausedRealContacts(ctx context.Context) ([]Contact, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+contactCols+` FROM contacts
+		WHERE ai_paused = 1 AND simulated = 0 AND archived = 0 ORDER BY phone`)
+	if err != nil {
+		return nil, err
+	}
+	var out []Contact
+	for rows.Next() {
+		c, err := scanContact(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	rows.Close()
+	return out, rows.Err()
+}
+
 // ListContacts returns contacts ordered by most recent activity, with a preview.
 // archived=false is the inbox; archived=true is the archive.
 func (s *Store) ListContacts(ctx context.Context, archived bool) ([]Contact, error) {

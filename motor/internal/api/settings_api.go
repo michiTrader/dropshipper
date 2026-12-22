@@ -121,23 +121,34 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, fn func(*setting
 }
 
 func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
+	var before, after config.Negocio
 	ok := s.update(w, r, func(st *settings.Settings) error {
 		n := st.Negocio // start from the saved values: missing fields keep their value
+		before = st.Negocio
 		if err := readJSON(r, &n); err != nil {
 			return errors.New("los datos enviados no son válidos")
 		}
-		if s.Engine != nil && s.Engine.ManualOnly && (n.Autonomia.AutoAprobarPedidos || n.Conversacion.SeguimientoActivo) {
-			return errors.New("Modo manual asistido: desactiva la aprobación automática y el seguimiento automático.")
+		forced := s.Engine != nil && s.Engine.ManualOnly
+		if forced && !n.Conversacion.ModoManualAsistido {
+			return errors.New("Este Motor está en modo manual asistido por configuración del servidor; el modo se cambia desde el servidor.")
+		}
+		if (forced || n.Conversacion.ModoManualAsistido) && (n.Autonomia.AutoAprobarPedidos || n.Conversacion.SeguimientoActivo) {
+			return errors.New("En modo manual asistido no se puede activar la aprobación automática ni el seguimiento. Desactívalos o elige respuestas automáticas.")
 		}
 		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
 		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
 			n.Conversacion.SeguimientoDesde = time.Now().UTC()
 		}
 		st.Negocio = n
+		after = n
 		return nil
 	})
 	if ok {
-		writeJSON(w, 200, map[string]any{"ok": true})
+		resumed := 0
+		if s.Engine != nil && before.Conversacion.ModoManualAsistido && !after.Conversacion.ModoManualAsistido {
+			resumed = s.Engine.ResumeRealChats(r.Context())
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "chats_devueltos": resumed})
 	}
 }
 
@@ -666,12 +677,13 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		publicURL = s.CloudPanelOrigin
 	}
 	writeJSON(w, 200, map[string]any{
-		"tienda":              n.NombreTienda,
-		"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
-		"acceso_equipo":       s.TeamAccess,
-		"modo_nube":           s.CloudPanelOrigin != "",
-		"modo_manual_nube":    s.Engine != nil && s.Engine.ManualOnly,
-		"persona":             n.Persona,
+		"tienda":               n.NombreTienda,
+		"enlace_saas_privado":  s.PrivatePilotBridgeKey != "",
+		"acceso_equipo":        s.TeamAccess,
+		"modo_nube":            s.CloudPanelOrigin != "",
+		"modo_manual_nube":     s.Engine != nil && s.Engine.Manual(),
+		"modo_manual_servidor": s.Engine != nil && s.Engine.ManualOnly,
+		"persona":              n.Persona,
 		"ia": map[string]any{
 			"configurada": s.Hub.AI.Ready(), "proveedor": prov.Name, "modelo": prov.Model, "endpoint": prov.BaseURL,
 			"hay_proveedor": hasProv, "proveedores": provs,

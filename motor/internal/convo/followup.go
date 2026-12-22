@@ -16,7 +16,7 @@ var salesFollowup = regexp.MustCompile(`(?i)\b(?:precio|cu[aá]nto|oferta|compra
 
 func (e *Engine) runFollowups(ctx context.Context) {
 	cfg := e.neg().Conversacion
-	if e.ManualOnly || !cfg.SeguimientoActivo || cfg.SeguimientoDesde.IsZero() || cfg.SeguimientoMinutos < 1 || !e.waReady() {
+	if e.Manual() || !cfg.SeguimientoActivo || cfg.SeguimientoDesde.IsZero() || cfg.SeguimientoMinutos < 1 || !e.waReady() {
 		return
 	}
 	now := time.Now()
@@ -38,7 +38,7 @@ func (e *Engine) sendFollowup(ctx context.Context, f store.Followup) {
 	gate.Lock()
 	defer gate.Unlock()
 	cfg := e.neg().Conversacion
-	if e.ManualOnly || !cfg.SeguimientoActivo || cfg.SeguimientoDesde.IsZero() || cfg.SeguimientoMinutos < 1 || !e.waReady() {
+	if e.Manual() || !cfg.SeguimientoActivo || cfg.SeguimientoDesde.IsZero() || cfg.SeguimientoMinutos < 1 || !e.waReady() {
 		return
 	}
 	history, err := e.Store.RecentMessagesThrough(ctx, f.Phone, 40, f.ReplyID)

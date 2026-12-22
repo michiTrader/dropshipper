@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/contactos/{phone}/responder", s.forceReply)
 	api.HandleFunc("POST /api/contactos/{phone}/leido", s.markRead)
 	api.HandleFunc("POST /api/contactos/{phone}/archivar", s.archive)
+	api.HandleFunc("POST /api/contactos/devolver-todos", s.resumeAll)
 	api.HandleFunc("GET /api/pedidos", s.orders)
 	api.HandleFunc("GET /api/pedidos/{id}", s.order)
 	api.HandleFunc("GET /api/pedidos/{id}/volumen", s.orderVolume)
@@ -478,9 +479,19 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "paused": in.Paused})
 }
 
+// resumeAll hands every paused real chat back to the AI. The owner confirms it
+// from Ajustes; it also runs when the mode switches to automatic replies.
+func (s *Server) resumeAll(w http.ResponseWriter, r *http.Request) {
+	n := 0
+	if s.Engine != nil {
+		n = s.Engine.ResumeRealChats(r.Context())
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "chats_devueltos": n})
+}
+
 func (s *Server) forceReply(w http.ResponseWriter, r *http.Request) {
 	phone := r.PathValue("phone")
-	if s.Engine.ManualOnly {
+	if s.Engine.Manual() {
 		c, err := s.Store.GetContact(r.Context(), phone)
 		if err != nil {
 			writeErr(w, err)

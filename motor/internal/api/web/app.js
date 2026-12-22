@@ -407,6 +407,7 @@ async function refreshBadges() {
   try {
     const [st, es2] = await Promise.all([api('/api/stats'), api('/api/estado')]);
     S.stats = st; S.status = es2;
+    $('#stripManual')?.classList.toggle('hidden', es2.modo_manual_nube !== true);
     const approvals = (Number(st.por_aprobar) || 0) + (Number(S.proofs) || 0);
     for (const id of ['badgeAprob', 'badgePedidos', 'badgeAprobQuick']) $('#' + id).textContent = approvals || '';
     $('#nav [data-view="pedidos"]').setAttribute('aria-label', approvals ? `Pedidos, ${approvals} aprobaciones pendientes` : 'Pedidos');

@@ -26,7 +26,7 @@ func (e *Engine) deliverAutomatic(ctx context.Context, c store.Contact, sender, 
 	gate := e.lockFor("\x00" + c.Phone)
 	gate.Lock()
 	defer gate.Unlock()
-	if e.ManualOnly && !c.Simulated {
+	if e.Manual() && !c.Simulated {
 		return store.ErrDraftConflict
 	}
 	current, err := e.Store.GetContact(ctx, c.Phone)

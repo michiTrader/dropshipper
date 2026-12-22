@@ -171,6 +171,9 @@ type Conversacion struct {
 	SeguimientoActivo    bool      `yaml:"seguimiento_activo" json:"seguimiento_activo"`
 	SeguimientoMinutos   int       `yaml:"seguimiento_minutos" json:"seguimiento_minutos"`
 	SeguimientoDesde     time.Time `yaml:"-" json:"seguimiento_desde"`
+	// ModoManualAsistido: the owner reviews every answer before it is sent.
+	// Off by default: the AI answers real chats on its own.
+	ModoManualAsistido bool `yaml:"modo_manual_asistido" json:"modo_manual_asistido"`
 }
 
 // FinanzasConf holds the default economic assumptions.

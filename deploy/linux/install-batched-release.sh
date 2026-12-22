@@ -17,7 +17,9 @@ auth_data=/var/lib/dropshipper-auth
 bridge=/etc/dropshipper/private-real-bridge.env
 guard=/etc/systemd/system/dropshipper-staging.service.d/99-z-manual-connected.conf
 [[ -x "$motor_app" && -x "$auth_app" && -d "$motor_data" && -d "$auth_data" && -f "$bridge" && -f "$guard" ]]
-grep -Fxq 'Environment="CLOUD_MANUAL_ASSISTED=1"' "$guard"
+grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' "$guard"
+manual_mode=1
+if grep -Fxq 'Environment="CLOUD_MANUAL_ASSISTED=0"' "$guard"; then manual_mode=0; fi
 systemctl is-active --quiet "$motor"
 systemctl is-active --quiet "$auth"
 exec 9>/run/dropshipper-batched-release.lock
@@ -118,7 +120,7 @@ for port in 18080 18081; do
 done
 systemctl is-active --quiet "$motor"
 systemctl is-active --quiet "$auth"
-python3 - "$bridge" "$origin" "$team" <<'PY'
+python3 - "$bridge" "$origin" "$team" "$manual_mode" <<'PY'
 import json,http.client,sys,urllib.parse
 from http.cookies import SimpleCookie
 env=dict(line.strip().split("=",1) for line in open(sys.argv[1]) if "=" in line)
@@ -151,10 +153,10 @@ else:
     c=SimpleCookie();c.load(cookie)
     session=dict(headers,Cookie="ds_panel_session="+c["ds_panel_session"].value)
 status,_,body=req("GET","/api/estado",session)
-assert status==200 and json.loads(body).get("modo_manual_nube") is True,"protección manual no activa"
+assert status==200 and json.loads(body).get("modo_manual_nube") is (sys.argv[4]=="1"),"el modo de respuesta del panel no coincide con el servidor"
 status,_,_=req("GET","/api/contactos",session)
 assert status==200,"lectura autenticada de contactos no disponible"
-print("Panel protegido y modo manual verificados.")
+print("Panel protegido y modo de respuesta verificados.")
 PY
 for item in "/saas/ 200" "/api/estado 401" "/auth/session 401"; do
   read -r path code <<< "$item"

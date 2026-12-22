@@ -10,7 +10,7 @@ app=/opt/dropshipper-staging/motor
 svc=dropshipper-staging
 [[ -f "$conf" && ! -L "$conf" && "$(stat -c %u "$conf")" == 0 && -x "$app" ]]
 grep -Fxq 'DS_TEAM_ACCESS=1' /etc/dropshipper/private-real-bridge.env
-grep -Fxq 'Environment="CLOUD_MANUAL_ASSISTED=1"' /etc/systemd/system/dropshipper-staging.service.d/99-z-manual-connected.conf
+grep -Eq '^Environment="CLOUD_MANUAL_ASSISTED=(0|1)"$' /etc/systemd/system/dropshipper-staging.service.d/99-z-manual-connected.conf
 for unit in nginx "$svc" dropshipper-auth; do systemctl is-active --quiet "$unit"; done
 exec 9>/run/dropshipper-batched-release.lock
 flock -n 9
