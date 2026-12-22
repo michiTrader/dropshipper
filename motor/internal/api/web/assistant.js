@@ -16,28 +16,39 @@
   let orderContext = null;
   let recognition = null;
 
-  let personalityMode = false;
+  let proposalMode = '';
   let sessionEpoch = 0;
-  const personalityButton = document.createElement('button');
-  personalityButton.className = 'btn small';
-  personalityButton.type = 'button';
-  personalityButton.textContent = 'Personalidad';
-  personalityButton.title = 'Solicitar un cambio de personalidad para el agente de este negocio';
-  personalityButton.setAttribute('aria-pressed', 'false');
-  personalityButton.style.marginBottom = '8px';
+  const makeModeButton = (label, title) => {
+    const button = document.createElement('button');
+    button.className = 'btn small';
+    button.type = 'button';
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute('aria-pressed', 'false');
+    button.style.marginBottom = '8px';
+    return button;
+  };
+  const personalityButton = makeModeButton('Personalidad', 'Solicitar un cambio de personalidad para el agente de este negocio');
+  const pedidosButton = makeModeButton('Datos del pedido', 'Solicitar un cambio en los datos que pide el agente a los clientes');
+  form.prepend(pedidosButton);
   form.prepend(personalityButton);
 
-  function setPersonalityMode(active) {
-    personalityMode = active;
-    personalityButton.setAttribute('aria-pressed', String(active));
-    personalityButton.classList.toggle('primary', active);
-    input.placeholder = active ? 'Describe cómo quieres que responda tu agente…' : 'Escríbele a Laia…';
+  function setProposalMode(active) {
+    proposalMode = active;
+    personalityButton.setAttribute('aria-pressed', String(active === 'personalidad'));
+    pedidosButton.setAttribute('aria-pressed', String(active === 'pedidos'));
+    personalityButton.classList.toggle('primary', active === 'personalidad');
+    pedidosButton.classList.toggle('primary', active === 'pedidos');
+    input.placeholder = active === 'personalidad' ? 'Describe cómo quieres que responda tu agente…'
+      : active === 'pedidos' ? 'Describe qué datos debe pedir tu agente…' : 'Escríbele a Laia…';
   }
-  personalityButton.onclick = () => {
-    setPersonalityMode(!personalityMode);
-    status.textContent = personalityMode ? 'Laia propondrá cambios; tú decides si se aplican.' : '';
+  const toggleProposalMode = (key) => {
+    setProposalMode(proposalMode === key ? '' : key);
+    status.textContent = proposalMode ? 'Laia propondrá cambios; tú decides si se aplican.' : '';
     input.focus();
   };
+  personalityButton.onclick = () => toggleProposalMode('personalidad');
+  pedidosButton.onclick = () => toggleProposalMode('pedidos');
 
   const preferenceLabels = {
     perfil: 'Perfil', longitud: 'Extensión', trato: 'Tratamiento', calidez: 'Calidez', emojis: 'Emojis', idioma: 'Idioma',
@@ -131,6 +142,76 @@
         expiry.textContent = err.message;
         // A failed approval is consumed on the server, so require a fresh
         // proposal rather than imply that repeating might apply unseen data.
+        if (confirmed) actions.remove();
+        else apply.disabled = discard.disabled = false;
+      }
+    }
+    apply.onclick = () => decide(true);
+    discard.onclick = () => decide(false);
+  }
+
+  const pedidosFieldLabels = {
+    nombre_completo: ['Nombre', (v) => (v ? 'Nombre y apellido' : 'Solo el nombre')],
+    departamento: ['Departamento', (v) => (v === 'siempre' ? 'Preguntar siempre' : 'Se deduce de la ciudad')],
+    barrio: ['Barrio', (v) => (v === 'siempre' ? 'Preguntar siempre' : v === 'nunca' ? 'No preguntar' : 'Solo donde hay reglas')],
+    pedir_correo: ['Correo', (v) => (v ? 'Lo pide al cliente' : 'Correo genérico de la tienda')],
+    formato: ['Formato', (v) => (v === 'pasos' ? 'Por pasos' : 'Lista en un mensaje')],
+  };
+
+  function renderPedidosProposal(bubble, proposal, epoch) {
+    const before = proposal.antes;
+    const after = proposal.despues;
+    const list = document.createElement('ul');
+    list.style.paddingInlineStart = '1.2em';
+    for (const [key, [label, describe]] of Object.entries(pedidosFieldLabels)) {
+      if (before[key] === after[key]) continue;
+      const item = document.createElement('li');
+      item.textContent = label + ': ' + describe(before[key]) + ' → ' + describe(after[key]);
+      list.append(item);
+    }
+    const expiry = document.createElement('p');
+    expiry.className = 'small muted';
+    expiry.textContent = 'Válida durante ' + proposal.vigencia_minutos + ' minutos.';
+    const actions = document.createElement('div');
+    actions.style.display = 'flex';
+    actions.style.flexWrap = 'wrap';
+    actions.style.gap = '8px';
+    const apply = document.createElement('button');
+    const discard = document.createElement('button');
+    apply.type = discard.type = 'button';
+    apply.className = 'btn primary small';
+    discard.className = 'btn small';
+    apply.textContent = 'Aplicar cambios';
+    discard.textContent = 'Descartar';
+    actions.append(apply, discard);
+    bubble.append(list, expiry, actions);
+    async function decide(confirmed) {
+      if (sessionEpoch !== epoch || $('#app').classList.contains('hidden')) return;
+      apply.disabled = discard.disabled = true;
+      try {
+        await post('/api/asistente', {
+          modo: confirmed ? 'aplicar_datos_pedido' : 'descartar_datos_pedido',
+          propuesta_id: proposal.id, confirmar: confirmed,
+        });
+        expiry.textContent = confirmed ? 'Datos del pedido guardados para los próximos mensajes.' : 'Propuesta descartada.';
+        actions.remove();
+        if (confirmed && route().view === 'ajustes') {
+          const settingsForm = document.getElementById('ajForm');
+          const sync = (name, value, checked) => {
+            const field = settingsForm?.elements.namedItem(name);
+            if (!field) return;
+            if (checked === undefined) field.value = value;
+            else field.checked = checked;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          if (before.nombre_completo !== after.nombre_completo) sync('pedidos_nombre_completo', null, after.nombre_completo);
+          if (before.pedir_correo !== after.pedir_correo) sync('pedidos_pedir_correo', null, after.pedir_correo);
+          if (before.departamento !== after.departamento) sync('pedidos_departamento', after.departamento);
+          if (before.barrio !== after.barrio) sync('pedidos_barrio', after.barrio);
+          if (before.formato !== after.formato) sync('pedidos_formato', after.formato);
+        }
+      } catch (err) {
+        expiry.textContent = err.message;
         if (confirmed) actions.remove();
         else apply.disabled = discard.disabled = false;
       }
@@ -246,7 +327,7 @@
       sessionEpoch++;
       history.replaceChildren();
       messages.length = 0;
-      setPersonalityMode(false);
+      setProposalMode('');
       if (!panel.classList.contains('hidden')) close();
     }
     const view = route().view;
@@ -330,16 +411,24 @@
     cancelDictation();
     const bubble = append('user', question);
     input.value = '';
-    send.disabled = mic.disabled = personalityButton.disabled = true;
-    const mode = personalityMode;
+    send.disabled = mic.disabled = personalityButton.disabled = pedidosButton.disabled = true;
+    const mode = proposalMode;
     const epoch = sessionEpoch;
     status.textContent = mode ? 'Preparando propuesta…' : 'Consultando al asistente…';
     try {
-      if (mode) {
+      if (mode === 'personalidad') {
         const result = await post('/api/asistente', { modo: 'proponer_personalidad', pregunta: question });
         if (sessionEpoch !== epoch) return;
         const review = append('assistant', result.respuesta);
         if (result.propuesta) renderPersonalityProposal(review, result.propuesta, epoch);
+        status.textContent = '';
+        return;
+      }
+      if (mode === 'pedidos') {
+        const result = await post('/api/asistente', { modo: 'proponer_datos_pedido', pregunta: question });
+        if (sessionEpoch !== epoch) return;
+        const review = append('assistant', result.respuesta);
+        if (result.propuesta) renderPedidosProposal(review, result.propuesta, epoch);
         status.textContent = '';
         return;
       }
@@ -361,7 +450,7 @@
       if (!input.value) input.value = question;
       status.textContent = error.message;
     } finally {
-      send.disabled = mic.disabled = personalityButton.disabled = false;
+      send.disabled = mic.disabled = personalityButton.disabled = pedidosButton.disabled = false;
     }
   };
 
@@ -426,8 +515,15 @@
       if (send.disabled) return;
       open();
       if (panel.classList.contains('hidden')) return;
-      setPersonalityMode(true);
-      status.textContent = 'Laia propondrá cambios; tú decides si se aplican.';
+      setProposalMode('personalidad');
+      status.textContent = 'Laia propondrá cambios en la personalidad; tú decides si se aplican.';
+    },
+    openPedidos() {
+      if (send.disabled) return;
+      open();
+      if (panel.classList.contains('hidden')) return;
+      setProposalMode('pedidos');
+      status.textContent = 'Laia propondrá cambios en los datos que pide Sofía; tú decides si se aplican.';
     },
     product(product, source, evaluate) { selected = { product, source, evaluate }; refresh(); },
     order(order) { orderContext = order; refresh(); },

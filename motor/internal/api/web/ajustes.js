@@ -129,6 +129,7 @@ async function renderAjustes() {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <a class="btn small" href="#simulador" title="Guarda primero para probar la política en el Simulador">${ic('flask', 14)} Probar en el Simulador</a>
+          <button type="button" class="btn small" id="pedidosWithLaia">Configurar con Laia</button>
           <button type="button" class="btn small" id="pedidosUndo" hidden>Deshacer último cambio</button>
         </div>
         <p class="small muted">Nombre, ciudad y dirección no se pueden quitar: sin ellos la transportadora no entrega. El celular es siempre el de WhatsApp y la cédula nunca se pide.</p>
@@ -222,6 +223,8 @@ async function renderAjustes() {
   settingsForm.addEventListener('input', e => { if ((e.target.name || '').startsWith('pedidos_')) schedulePedidosPreview(); });
   settingsForm.addEventListener('change', e => { if ((e.target.name || '').startsWith('pedidos_')) schedulePedidosPreview(); });
   refreshPedidosPreview();
+  const pedidosWithLaia = $('#pedidosWithLaia');
+  if (pedidosWithLaia) pedidosWithLaia.onclick = () => window.panelAssistant?.openPedidos();
   if (pedidosUndo) pedidosUndo.onclick = () => {
     if (!confirm('¿Deshacer el último cambio de los datos que pide Sofía?')) return;
     return busy(pedidosUndo, async () => {
