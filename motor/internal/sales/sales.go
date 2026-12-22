@@ -286,12 +286,12 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	}
 	switch {
 	case len(missing) > 0:
-		res.Instruction = "Pide al cliente SOLO lo que falta, de forma gradual, después de su aceptación de compra. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. Faltan: " + strings.Join(missing, ", ") + "."
+		res.Instruction = "Pide al cliente SOLO lo que falta, de forma gradual, después de su aceptación de compra. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. No vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Faltan: " + strings.Join(missing, ", ") + "."
 	case len(warnings) > 0:
 		res.Instruction = "Aclara con el cliente las advertencias antes de confirmar."
 	default:
 		res.Summary = s.Summary(o)
-		res.Instruction = "Envía al cliente el resumen_para_confirmar TAL CUAL (puedes agregar una frase corta antes) y pregúntale si todo está correcto. Solo cuando responda que sí, llama confirmar_pedido."
+		res.Instruction = "Envía al cliente el resumen_para_confirmar TAL CUAL (puedes agregar una frase corta antes) y pregúntale si todo está correcto. Nunca redactes tu propio resumen. Cuando responda que sí, llama confirmar_pedido en esa misma respuesta."
 	}
 	if o.Status == store.OrderDraft {
 		_ = s.Store.SetStage(ctx, phone, "datos")

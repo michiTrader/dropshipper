@@ -60,8 +60,8 @@ func customerSaidYesToSummary(history []store.Message) bool {
 	if n == 0 || history[n-1].Sender != store.SenderCustomer || history[n-1].Kind != "text" && history[n-1].Kind != "" {
 		return false
 	}
-	last := strings.ToLower(strings.TrimSpace(strings.Trim(history[n-1].Body, " .,!¡¿?")))
-	if len(last) > 40 || !yesRe.MatchString(last) {
+	last := productWords(history[n-1].Body + " " + history[n-1].Transcript)
+	if len(last) > 80 || !affirmativeReply(last) {
 		return false
 	}
 	for i := n - 2; i >= 0; i-- {
