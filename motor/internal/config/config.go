@@ -117,12 +117,25 @@ type Negocio struct {
 	Pedidos PedidosConf `yaml:"pedidos" json:"pedidos"`
 }
 
-// PedidosConf tunes the data the seller asks the customer for.
+// PedidosConf tunes what the seller asks the customer for order data and
+// what the engine fills in by itself. Empty values resolve to the behaviour
+// that was hard-coded before (see ApplyDefaults), so a store that updates
+// keeps working exactly the same until its owner changes a policy.
 type PedidosConf struct {
 	// CorreoGenerico: the email written on the order when the customer does
-	// not give one (the seller is told never to ask for it). It is sent to
-	// Dropi as client_email. Empty = the seller still has to ask for one.
+	// not give one. It is sent to Dropi as client_email. Empty = the seller
+	// still has to ask the customer for one.
 	CorreoGenerico string `yaml:"correo_generico" json:"correo_generico"`
+	// NombreCompleto asks for first name and surname instead of just a name.
+	NombreCompleto bool `yaml:"nombre_completo" json:"nombre_completo"`
+	// Departamento: "auto" (deduced from the city) or "siempre" (ask it).
+	Departamento string `yaml:"departamento" json:"departamento"`
+	// Barrio: "auto" (only where a barrio rule exists), "siempre" or "nunca".
+	Barrio string `yaml:"barrio" json:"barrio"`
+	// PedirCorreo asks the customer for an email even when a generic one is set.
+	PedirCorreo bool `yaml:"pedir_correo" json:"pedir_correo"`
+	// Formato: "lista" (one message, short list) or "pasos".
+	Formato string `yaml:"formato" json:"formato"`
 }
 
 // Persona describes how the seller agent presents itself.
@@ -453,6 +466,22 @@ func (n *Negocio) ApplyDefaults() {
 		n.Persona.Rol = "asesora de ventas"
 	}
 	n.Persona.Instrucciones = NormalizeInstrucciones(n.Persona.Instrucciones)
+	n.Pedidos.CorreoGenerico = strings.TrimSpace(n.Pedidos.CorreoGenerico)
+	switch n.Pedidos.Departamento {
+	case PedidoDepartamentoSiempre:
+	default:
+		n.Pedidos.Departamento = PedidoDepartamentoAuto
+	}
+	switch n.Pedidos.Barrio {
+	case PedidoBarrioSiempre, PedidoBarrioNunca:
+	default:
+		n.Pedidos.Barrio = PedidoBarrioAuto
+	}
+	switch n.Pedidos.Formato {
+	case PedidoFormatoPasos:
+	default:
+		n.Pedidos.Formato = PedidoFormatoLista
+	}
 	if n.Pagos.Metodo == "" {
 		n.Pagos.Metodo = "manual"
 	}

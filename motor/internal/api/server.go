@@ -614,7 +614,7 @@ func (s *Server) order(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"pedido": o, "faltan": sales.Missing(o), "resumen": s.Sales.Summary(o)})
+	writeJSON(w, 200, map[string]any{"pedido": o, "faltan": s.Sales.MissingFields(o), "resumen": s.Sales.Summary(o)})
 }
 
 func (s *Server) orderAction(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, id int64) (store.Order, error)) {

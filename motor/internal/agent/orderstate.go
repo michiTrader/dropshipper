@@ -62,10 +62,10 @@ func orderStateText(orders []store.Order) string {
 	}
 	if open != nil {
 		if m := sales.Missing(*open); len(m) > 0 {
-			fmt.Fprintf(&b, "Datos que faltan del pedido abierto #%d: %s (pídelos en un solo mensaje, en lista)\n", open.ID, strings.Join(m, ", "))
+			fmt.Fprintf(&b, "Datos que faltan del pedido abierto #%d: %s (pídelos como indican las reglas de datos del pedido)\n", open.ID, strings.Join(m, ", "))
 		}
 		if open.Status == store.OrderDraft {
-			b.WriteString("El cliente ya aceptó comprar: NO vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Pídele en un solo mensaje, en lista, los datos que faltan y guárdalos con guardar_datos_pedido; cuando no falte ninguno, esa herramienta te devuelve el resumen_para_confirmar y lo envías tal cual. Nunca pidas correo electrónico.\n")
+			b.WriteString("El cliente ya aceptó comprar: NO vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Pídele los datos que faltan como indican las reglas de datos del pedido y guárdalos con guardar_datos_pedido; cuando no falte ninguno, esa herramienta te devuelve el resumen_para_confirmar y lo envías tal cual.\n")
 		}
 		switch open.Status {
 		case store.OrderAwaitPayment:

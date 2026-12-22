@@ -247,19 +247,30 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			o.CustomerPhone = norm
 		}
 	}
-	// The customer is only asked for the city: the department comes from
-	// DIVIPOLA and both names are stored the official way, so the zone rule
-	// and Dropi always match. A name shared by several departments (e.g. "La
-	// Unión") is the only case where the department has to be asked.
-	if city := strings.TrimSpace(o.City); city != "" {
-		ambiguous := strings.TrimSpace(o.Department) == "" && geo.Ambiguous(city)
-		if m, ok := geo.Find(o.Department, city); !ok {
-			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", city))
-		} else if !ambiguous {
-			o.Department, o.City = m.Department, m.Name
+	pol := s.neg().Pedidos
+	if pol.NombreCompleto {
+		if v := strings.TrimSpace(in.Name); v != "" && len(strings.Fields(v)) < 2 {
+			warnings = append(warnings, "el nombre tiene una sola palabra; el negocio pide nombre y apellido para la guía de envío")
 		}
-		if ambiguous {
+	}
+	// The customer is normally only asked for the city: the department comes
+	// from DIVIPOLA and both names are stored the official way, so the zone
+	// rule and Dropi always match. A shared name ("La Unión") needs the
+	// department, and the policy can ask for it always instead of deducing it.
+	if city := strings.TrimSpace(o.City); city != "" {
+		tieneDepto := strings.TrimSpace(o.Department) != ""
+		switch m, ok := geo.Find(o.Department, city); {
+		case !ok:
+			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", city))
+		case tieneDepto:
+			o.Department, o.City = m.Department, m.Name
+		case pol.PideDepartamento():
+			// The policy asks for the department: keep it empty so the
+			// missing-data list requests it.
+		case geo.Ambiguous(city):
 			warnings = append(warnings, fmt.Sprintf("hay varios municipios llamados %q en Colombia; pregunta al cliente de qué departamento es", city))
+		default:
+			o.Department, o.City = m.Department, m.Name
 		}
 	}
 	s.applyGenericEmail(&o)
@@ -294,7 +305,7 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	}
 	switch {
 	case len(missing) > 0:
-		res.Instruction = "Pide al cliente en UN SOLO mensaje, con una lista corta de viñetas, todos los datos que faltan. Nunca pidas documento de identidad ni correo electrónico, salvo que «correo electrónico» aparezca en la lista de lo que falta. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. No vuelvas a preguntarle si quiere hacer el pedido ni le pidas que confirme la compra. Faltan: " + strings.Join(missing, ", ") + "."
+		res.Instruction = s.neg().Pedidos.AskInstruction(missing)
 	case len(warnings) > 0:
 		res.Instruction = "Aclara con el cliente las advertencias antes de confirmar."
 	default:
@@ -518,20 +529,41 @@ func Missing(o store.Order) []string {
 	return m
 }
 
-// missingFor adds the neighbourhood only where a barrio rule exists for that
-// city: everywhere else asking for it would add a question for nothing.
+// missingFor applies the order-data policy on top of the base requirements:
+// the name label and the neighbourhood (only where the policy or a barrio
+// rule of that city asks for it).
 func (s *Service) missingFor(o store.Order) []string {
+	p := s.neg().Pedidos
 	m := Missing(o)
-	if o.Neighborhood == "" && s.Zones != nil && s.Zones.NeedsNeighborhood(o.City) {
-		m = append(m, "barrio")
+	if p.NombreCompleto {
+		for i, v := range m {
+			if v == "nombre" {
+				m[i] = "nombre completo"
+			}
+		}
+	}
+	if o.Neighborhood == "" {
+		switch p.Barrio {
+		case config.PedidoBarrioSiempre:
+			m = append(m, "barrio")
+		case config.PedidoBarrioNunca:
+		default:
+			if s.Zones != nil && s.Zones.NeedsNeighborhood(o.City) {
+				m = append(m, "barrio")
+			}
+		}
 	}
 	return m
 }
 
+// MissingFields is Missing with the store's order-data policy applied.
+func (s *Service) MissingFields(o store.Order) []string { return s.missingFor(o) }
+
 // applyGenericEmail fills the store's generic email when the customer did not
-// give one, so the order always carries a client_email for Dropi.
+// give one and the policy does not ask for it, so the order always carries a
+// client_email for Dropi.
 func (s *Service) applyGenericEmail(o *store.Order) {
-	if strings.TrimSpace(o.Email) != "" {
+	if strings.TrimSpace(o.Email) != "" || s.neg().Pedidos.PedirCorreo {
 		return
 	}
 	if g := strings.TrimSpace(s.neg().Pedidos.CorreoGenerico); g != "" {
