@@ -277,6 +277,21 @@ async function renderAjustes() {
   };
   if (!forzado) modoSelect.addEventListener('change', applyModo);
   applyModo();
+  // Without a generic email the customer email is always asked: keep the
+  // switch checked and locked so the panel matches what the engine really does.
+  const pedidosEmailSwitch = settingsForm.elements.namedItem('pedidos_pedir_correo');
+  const pedidosGenericInput = settingsForm.elements.namedItem('pedidos_correo_generico');
+  const pedidosEmailWanted = pedidosEmailSwitch.checked;
+  const syncPedidosEmail = () => {
+    const valid = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test((pedidosGenericInput.value || '').trim());
+    pedidosEmailSwitch.disabled = !valid;
+    if (!valid) pedidosEmailSwitch.checked = true;
+    else if (!pedidosEmailSwitch.dataset.touched) pedidosEmailSwitch.checked = pedidosEmailWanted;
+    setSwitchText('pedidos_pedir_correo', valid ? 'Apagado: se usa el correo genérico de abajo.' : 'Sin correo genérico, Sofía siempre pedirá el correo al cliente.');
+  };
+  pedidosEmailSwitch.addEventListener('change', () => { pedidosEmailSwitch.dataset.touched = '1'; });
+  pedidosGenericInput.addEventListener('input', syncPedidosEmail);
+  syncPedidosEmail();
   const devolver = $('#devolverTodos');
   if (devolver) devolver.onclick = () => {
     if (!confirm('¿Devolver todos los chats a la IA? Sofía volverá a atender los chats donde habías tomado el control. Solo responderá los mensajes de las últimas 24 horas; las conversaciones antiguas no se responden.')) return;
