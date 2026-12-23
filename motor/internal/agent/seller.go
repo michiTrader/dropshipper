@@ -75,7 +75,7 @@ func (s *Seller) productFor(sku string) (catalog.Product, error) {
 	if p, ok := s.Catalog.Get(sku); ok && p.Active {
 		return p, nil
 	}
-	return catalog.Product{}, errors.New(askProduct)
+	return catalog.Product{}, errors.New(s.neg().Mensajes.PreguntaProductoTexto())
 }
 
 // Reply is what the agent decided to say.
@@ -148,7 +148,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		}
 		return Reply{Bubbles: []string{"No pude leer tu audio. ¿Me escribes qué necesitas?"}}, nil
 	}
-	if reply := socialReply(customerTurnText(history), explicitGreeting); reply != "" {
+	if reply := socialReply(customerTurnText(history), explicitGreeting, n.Mensajes); reply != "" {
 		return Reply{Bubbles: format(reply)}, nil
 	}
 	products := s.activeProducts()
@@ -162,7 +162,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		return Reply{Bubbles: format(trustRecovery(quoteProduct))}, nil
 	}
 	if n.Persona.Situaciones.Objecion == "aceptar" && priceObjection.MatchString(turn) && !strings.Contains(turn, "no esta caro") && !strings.Contains(turn, "no es caro") {
-		return Reply{Bubbles: format("Entiendo. Puedes tomarte tu tiempo para decidir si se ajusta a tu presupuesto.")}, nil
+		return Reply{Bubbles: format(n.Mensajes.ObjecionPrecioTexto())}, nil
 	}
 	if n.Persona.Situaciones.Objecion != "alternativas" {
 		if reply := s.priceConcession(ctx, phone, history, quoteProduct, products); reply != "" {
@@ -201,7 +201,7 @@ func (s *Seller) RespondThrough(ctx context.Context, phone string, throughID int
 		}
 	}
 	if product.SKU == "" && len(s.Catalog.List()) > 1 && (generic || priceQuestion.MatchString(turn) || asksUnnamedMeasures.MatchString(turn)) {
-		return Reply{Bubbles: format(askProduct)}, nil
+		return Reply{Bubbles: format(n.Mensajes.PreguntaProductoTexto())}, nil
 	}
 	if reply, handled := s.directVideo(ctx, turn, product.SKU); handled {
 		// A media request is not a purchase question. Do not append shipping

@@ -14,6 +14,13 @@ const (
 	DefaultMensajeSeguimiento      = "Hola, ¿sigues interesado o te quedó alguna duda?"
 	DefaultMensajePedidoConfirmado = "¡Hola, {nombre}! ✅ Tu pedido de {producto} quedó confirmado y ya está en preparación. Te enviamos la guía por aquí apenas salga 📦"
 	DefaultMensajePagoRecibido     = "Recibimos tu pago de $" + "{monto}. Te avisamos por aquí cuando el pedido salga con la guía."
+	// Fixed replies the engine sends without asking the AI.
+	DefaultPreguntaProducto  = "¿Qué producto estás buscando?"
+	DefaultSinVideo          = "Por ahora no tengo un video de ese producto disponible para enviarte."
+	DefaultPrecioSinProducto = "Con gusto te ayudo con el precio. ¿Qué producto te interesa?"
+	DefaultAyuda             = "¿En qué te puedo ayudar?"
+	DefaultComoEstas         = "Bien, gracias por preguntar 😊 ¿Y tú?"
+	DefaultObjecionPrecio    = "Entiendo. Puedes tomarte tu tiempo para decidir si se ajusta a tu presupuesto."
 	// MaxMensaje caps an owner-edited automatic message.
 	MaxMensaje = 500
 	// MaxSeguimientoTexto caps the reminder text.
@@ -26,6 +33,13 @@ type MensajesConf struct {
 	PedidoConfirmado string `yaml:"pedido_confirmado" json:"pedido_confirmado"`
 	// PagoRecibido: sent when the advance payment is confirmed. {monto}
 	PagoRecibido string `yaml:"pago_recibido" json:"pago_recibido"`
+	// Fixed replies: sent as-is (without asking the AI) when the engine answers by itself.
+	PreguntaProducto  string `yaml:"pregunta_producto" json:"pregunta_producto"`
+	SinVideo          string `yaml:"sin_video" json:"sin_video"`
+	PrecioSinProducto string `yaml:"precio_sin_producto" json:"precio_sin_producto"`
+	Ayuda             string `yaml:"ayuda" json:"ayuda"`
+	ComoEstas         string `yaml:"como_estas" json:"como_estas"`
+	ObjecionPrecio    string `yaml:"objecion_precio" json:"objecion_precio"`
 }
 
 var tokenRe = regexp.MustCompile("\\{([a-z_]+)\\}")
@@ -63,6 +77,22 @@ func normalizeMensajes(m *MensajesConf) {
 	if m.PagoRecibido == "" {
 		m.PagoRecibido = DefaultMensajePagoRecibido
 	}
+	for _, fixed := range []struct {
+		dst *string
+		def string
+	}{
+		{&m.PreguntaProducto, DefaultPreguntaProducto},
+		{&m.SinVideo, DefaultSinVideo},
+		{&m.PrecioSinProducto, DefaultPrecioSinProducto},
+		{&m.Ayuda, DefaultAyuda},
+		{&m.ComoEstas, DefaultComoEstas},
+		{&m.ObjecionPrecio, DefaultObjecionPrecio},
+	} {
+		*fixed.dst = NormalizeMensaje(*fixed.dst)
+		if *fixed.dst == "" {
+			*fixed.dst = fixed.def
+		}
+	}
 }
 
 // Validate rejects empty texts, over-long texts and placeholders that do not
@@ -85,7 +115,30 @@ func (m MensajesConf) Validate() error {
 	if err := check("pedido_confirmado", m.PedidoConfirmado, mensajePlaceholders["pedido_confirmado"], "{nombre} y {producto}"); err != nil {
 		return err
 	}
-	return check("pago_recibido", m.PagoRecibido, mensajePlaceholders["pago_recibido"], "{monto}")
+	if err := check("pago_recibido", m.PagoRecibido, mensajePlaceholders["pago_recibido"], "{monto}"); err != nil {
+		return err
+	}
+	// Fixed replies are sent exactly as written. Empty means "use the default",
+	// which normalizeMensajes fills when the settings are saved or loaded.
+	for _, f := range []struct{ label, text string }{
+		{"la pregunta cuando falta el producto", m.PreguntaProducto},
+		{"el aviso de video no disponible", m.SinVideo},
+		{"la respuesta de precio sin producto", m.PrecioSinProducto},
+		{"la respuesta al saludo", m.Ayuda},
+		{"la respuesta a «¿cómo estás?»", m.ComoEstas},
+		{"la respuesta a la objeción de precio", m.ObjecionPrecio},
+	} {
+		if strings.TrimSpace(f.text) == "" {
+			continue
+		}
+		if len([]rune(f.text)) > MaxMensaje {
+			return fmt.Errorf("el texto de %s no puede superar %d caracteres", f.label, MaxMensaje)
+		}
+		if match := tokenRe.FindStringSubmatch(f.text); match != nil {
+			return fmt.Errorf("el texto de %s no admite datos entre llaves ({%s}): se envía tal cual", f.label, match[1])
+		}
+	}
+	return nil
 }
 
 // PedidoConfirmadoTexto renders the approval message; without a name the
@@ -118,6 +171,34 @@ func (m MensajesConf) PagoRecibidoTexto(monto string) string {
 		tpl = DefaultMensajePagoRecibido
 	}
 	return strings.TrimSpace(strings.ReplaceAll(tpl, "{monto}", strings.TrimSpace(monto)))
+}
+
+func mensajeFijo(value, def string) string {
+	if t := strings.TrimSpace(value); t != "" {
+		return t
+	}
+	return def
+}
+
+// The Texto methods return the owner's fixed reply or the default one when
+// the stored value is empty (older settings files, zero-value configs).
+
+func (m MensajesConf) PreguntaProductoTexto() string {
+	return mensajeFijo(m.PreguntaProducto, DefaultPreguntaProducto)
+}
+
+func (m MensajesConf) SinVideoTexto() string { return mensajeFijo(m.SinVideo, DefaultSinVideo) }
+
+func (m MensajesConf) PrecioSinProductoTexto() string {
+	return mensajeFijo(m.PrecioSinProducto, DefaultPrecioSinProducto)
+}
+
+func (m MensajesConf) AyudaTexto() string { return mensajeFijo(m.Ayuda, DefaultAyuda) }
+
+func (m MensajesConf) ComoEstasTexto() string { return mensajeFijo(m.ComoEstas, DefaultComoEstas) }
+
+func (m MensajesConf) ObjecionPrecioTexto() string {
+	return mensajeFijo(m.ObjecionPrecio, DefaultObjecionPrecio)
 }
 
 func normalizeSeguimiento(c *Conversacion) {

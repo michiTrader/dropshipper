@@ -17,7 +17,7 @@ func (s *Seller) directVideo(ctx context.Context, turn string, productSKU string
 	}
 	p, err := s.productFor(productSKU)
 	if err != nil {
-		return Reply{Bubbles: []string{askProduct}}, true
+		return Reply{Bubbles: []string{s.neg().Mensajes.PreguntaProductoTexto()}}, true
 	}
 	items, err := s.Store.ProductMediaList(ctx, p.SKU)
 	if err != nil {
@@ -35,7 +35,7 @@ func (s *Seller) directVideo(ctx context.Context, turn string, productSKU string
 		video = &ProductAttachment{SKU: p.SKU, ID: item.ID}
 	}
 	if video == nil {
-		return Reply{Bubbles: []string{"Por ahora no tengo un video de ese producto disponible para enviarte."}}, true
+		return Reply{Bubbles: []string{s.neg().Mensajes.SinVideoTexto()}}, true
 	}
 	return Reply{Media: video}, true
 }

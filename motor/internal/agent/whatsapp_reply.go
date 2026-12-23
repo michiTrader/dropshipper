@@ -93,14 +93,17 @@ func greetingContext(history []store.Message) (introduced, reopened bool, explic
 	return
 }
 
-func socialReply(turn, explicit string) string {
+func socialReply(turn, explicit string, m config.MensajesConf) string {
 	turn = strings.Trim(strings.TrimSpace(turn), "¡!¿?., 👋😊")
 	turn = strings.TrimSpace(repeatedGreeting.ReplaceAllString(turn, ""))
+	// After removing the greeting, clean the punctuation it left behind so
+	// "hola, ¿cómo estás?" is also recognized as a how-are-you.
+	turn = strings.Trim(strings.TrimSpace(turn), "¡!¿?., 👋😊")
 	if turn == "" && explicit != "" {
-		return "¿En qué te puedo ayudar?"
+		return m.AyudaTexto()
 	}
 	if howAreYou.MatchString(turn) {
-		return "Bien, gracias por preguntar 😊 ¿Y tú?"
+		return m.ComoEstasTexto()
 	}
 	return ""
 }
@@ -204,7 +207,7 @@ func sellerMessage(text string, n config.Negocio, continuing bool, explicit stri
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		text = "¿En qué te puedo ayudar?"
+		text = n.Mensajes.AyudaTexto()
 	}
 	parts := SplitBubbles(text)
 	if len(parts) == 1 {

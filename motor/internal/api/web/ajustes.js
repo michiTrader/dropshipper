@@ -200,6 +200,16 @@ async function renderAjustes() {
           <label class="field"><span>Pago recibido</span><textarea name="mensaje_pago_recibido" rows="3" maxlength="500">${esc((n.mensajes && n.mensajes.pago_recibido) || '')}</textarea><small>Se envía al confirmar el anticipo. Puedes usar {monto}.</small></label>
         </div></div>
 
+      <div class="card" style="margin-top:16px"><div class="card-head"><span class="ico">${ic('message', 18)}</span><div><h3>Respuestas fijas</h3><div class="desc">Textos que el sistema envía tal cual, sin consultar a la IA (por ejemplo, cuando falta saber qué producto busca). Puedes personalizarlos; si los dejas vacíos se usa el texto recomendado.</div></div></div>
+        <div class="fgrid">
+          <label class="field"><span>Si falta saber qué producto busca</span><textarea name="mensaje_pregunta_producto" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.pregunta_producto) || '')}</textarea><small>Se envía cuando el cliente pregunta el precio o pide información sin decir qué producto quiere, y tienes varios productos. Si empiezas con un saludo, saldrá siempre así.</small></label>
+          <label class="field"><span>Si pide un video y no hay</span><textarea name="mensaje_sin_video" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.sin_video) || '')}</textarea><small>Se envía cuando el cliente pide un video del producto y no hay ningún video cargado.</small></label>
+          <label class="field"><span>Si dice que está caro y aún no sabes qué producto busca</span><textarea name="mensaje_precio_sin_producto" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.precio_sin_producto) || '')}</textarea><small>Se envía cuando el cliente objeta el precio antes de decir qué producto busca.</small></label>
+          <label class="field"><span>Cuando el cliente solo saluda</span><textarea name="mensaje_ayuda" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.ayuda) || '')}</textarea><small>El saludo «¡Hola!» se añade solo cuando el cliente saluda primero; aquí va la pregunta que le sigue.</small></label>
+          <label class="field"><span>Cuando preguntan «¿cómo estás?»</span><textarea name="mensaje_como_estas" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.como_estas) || '')}</textarea><small>Se envía cuando el cliente solo pregunta cómo estás.</small></label>
+          <label class="field"><span>Si dice que está caro (respetar presupuesto)</span><textarea name="mensaje_objecion_precio" rows="2" maxlength="500">${esc((n.mensajes && n.mensajes.objecion_precio) || '')}</textarea><small>Solo se usa si en «Configurar situaciones» la objeción de precio está en «Respetar presupuesto».</small></label>
+        </div></div>
+
       <div class="form-actions" style="position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:8px"><span class="spacer"></span><button class="btn primary" type="submit">Guardar ajustes</button></div>
     </form>
     <div class="card" style="margin-top:16px" id="zonasCard"><div class="card-head"><span class="ico">${ic('box', 18)}</span><div><h3>Zonas y pagos</h3><div class="desc">Decide cómo paga el cliente según el destino: contraentrega o anticipo. Los cambios se aplican al instante, sin reiniciar, y se pueden deshacer.</div></div></div>
@@ -341,7 +351,7 @@ async function renderAjustes() {
       finanzas: { tasa_devolucion: num('tasa_devolucion') / 100, tasa_confirmacion: num('tasa_confirmacion') / 100, margen_seguridad: num('margen_seguridad') / 100, trm_cop_usd: num('trm_cop_usd') },
       dropi: { modo: g.dropi_modo }, notificar: { whatsapp_dueno: g.whatsapp_dueno.trim() },
       pedidos: { correo_generico: (g.pedidos_correo_generico || '').trim(), nombre_completo: ck('pedidos_nombre_completo'), departamento: g.pedidos_departamento, barrio: g.pedidos_barrio, pedir_correo: ck('pedidos_pedir_correo'), formato: g.pedidos_formato },
-      mensajes: { pedido_confirmado: (g.mensaje_pedido_confirmado || '').trim(), pago_recibido: (g.mensaje_pago_recibido || '').trim() },
+      mensajes: { pedido_confirmado: (g.mensaje_pedido_confirmado || '').trim(), pago_recibido: (g.mensaje_pago_recibido || '').trim(), pregunta_producto: (g.mensaje_pregunta_producto || '').trim(), sin_video: (g.mensaje_sin_video || '').trim(), precio_sin_producto: (g.mensaje_precio_sin_producto || '').trim(), ayuda: (g.mensaje_ayuda || '').trim(), como_estas: (g.mensaje_como_estas || '').trim(), objecion_precio: (g.mensaje_objecion_precio || '').trim() },
       conversacion: { modo_manual_asistido: manual, espera_agrupar_seg: num('espera_agrupar_seg'), espera_mensajes_separados_seg: num('espera_mensajes_separados_seg'), pausa_entre_mensajes_ms: num('pausa_entre_mensajes_ms'), historial_maximo: num('historial_maximo'), seguimiento_activo: !manual && ck('seguimiento_activo'), seguimiento_minutos: num('seguimiento_minutos'), seguimiento_texto: (g.seguimiento_texto || '').trim(), seguimiento_hora_inicio: num('seguimiento_hora_inicio'), seguimiento_hora_fin: num('seguimiento_hora_fin') || 24 },
     };
     await busy(e.submitter, async () => {

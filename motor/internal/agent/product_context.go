@@ -31,7 +31,6 @@ func (s *Seller) ConversationProduct(ctx context.Context, phone string) (catalog
 	return p, nil
 }
 
-const askProduct = "¿Qué producto estás buscando?"
 const genericHello = `(?:hola|buenas(?: tardes| noches)?|buenos dias|buen dia)`
 const quantityWords = `(?:[0-9]+|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|veinte)`
 

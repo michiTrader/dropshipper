@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
+	"github.com/michiTrader/dropshipper/motor/internal/config"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 )
 
@@ -60,13 +61,13 @@ func (s *Seller) catalogQuote(ctx context.Context, phone string, history []store
 	units := requestedQuantity(rawTurn)
 	if !priceQuestion.MatchString(turn) {
 		// The customer might only name the product after we asked which one.
-		if product.SKU == "" || !answeredProductQuestion(history, product, products) {
+		if product.SKU == "" || !s.answeredProductQuestion(history, product, products) {
 			return ""
 		}
 	}
 	if product.SKU == "" {
 		if len(products) > 1 && genericProductRequest.MatchString(turn) {
-			return askProduct
+			return s.neg().Mensajes.PreguntaProductoTexto()
 		}
 		return ""
 	}
@@ -110,14 +111,18 @@ func (s *Seller) catalogQuote(ctx context.Context, phone string, history []store
 	return quote
 }
 
-func answeredProductQuestion(history []store.Message, product catalog.Product, products []catalog.Product) bool {
+func (s *Seller) answeredProductQuestion(history []store.Message, product catalog.Product, products []catalog.Product) bool {
 	if selected, _ := namedProduct(customerTurnText(history), products); selected.SKU != product.SKU {
 		return false
 	}
+	// Accept the configured question and the default one (texts already in the
+	// chat history before the owner edited the message), with or without a
+	// greeting prefix added by sellerMessage.
+	fixed := s.neg().Mensajes.PreguntaProductoTexto()
 	for i := len(history) - 2; i >= 0; i-- {
 		m := history[i]
 		if m.Direction == store.DirOut {
-			return m.Body == askProduct
+			return strings.Contains(m.Body, fixed) || strings.Contains(m.Body, config.DefaultPreguntaProducto)
 		}
 	}
 	return false
