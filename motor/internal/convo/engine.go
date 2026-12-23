@@ -5,7 +5,9 @@
 // Rules it enforces, so no channel can skip them:
 //   - Customers often send 3 short messages in a row; the engine waits a few
 //     seconds after the last one and answers them together (debounce).
-//   - One answer at a time per customer (no crossed replies).
+//   - One answer at a time per customer (no crossed replies). A message that
+//     arrives while an answer is being prepared cancels that work and the next
+//     reply covers every pending message.
 //   - "Yo tomo": when the AI is paused for a chat, inbound messages are stored
 //     and shown to the owner, and the AI stays silent.
 //   - An image received while an order waits for its advance is registered as
@@ -76,8 +78,17 @@ type Engine struct {
 	mu     sync.Mutex
 	timers map[string]replyTimer
 	locks  map[string]*sync.Mutex
+	// active tracks the answer being generated for a chat so a newer customer
+	// message can cancel it and have every pending message answered together.
+	active map[string]*activeReply
 	wg     sync.WaitGroup
 	closed bool
+}
+
+type activeReply struct {
+	throughID  int64
+	cancel     context.CancelFunc
+	superseded bool
 }
 
 // NewEngine builds an engine with its own event broker.
@@ -88,6 +99,7 @@ func NewEngine(st *store.Store, ag Responder, sv *sales.Service, wa Sender, neg 
 	return &Engine{
 		Store: st, Agent: ag, Sales: sv, WA: wa, Negocio: neg, Events: NewBroker(), Log: lg,
 		timers: map[string]replyTimer{}, locks: map[string]*sync.Mutex{},
+		active: map[string]*activeReply{},
 	}
 }
 
@@ -264,8 +276,34 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 		e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
 		return nil
 	}
+	// If the AI is still preparing the answer to an older message, cancel that
+	// work now: the answer will be built again with this new message included.
+	e.cancelForNewMessage(in.Phone, msg.ID)
 	e.schedule(in.Phone, e.inboundDelay(ctx, contact, in.Text), true)
 	return nil
+}
+
+// cancelForNewMessage supersedes the answer being generated for an older turn
+// when a newer customer message arrives.
+func (e *Engine) cancelForNewMessage(phone string, newerID int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	a := e.active[phone]
+	if a != nil && a.throughID < newerID && !a.superseded {
+		a.superseded = true
+		a.cancel()
+	}
+}
+
+// finishActive removes the generation marker and reports whether a newer
+// message superseded it while it was being prepared.
+func (e *Engine) finishActive(phone string, a *activeReply) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.active[phone] == a {
+		delete(e.active, phone)
+	}
+	return a.superseded
 }
 
 // RecordSynced stores messages already present on a linked business app or
@@ -446,8 +484,28 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	// showing "escribiendo...".
 	defer e.Events.Publish(Event{Type: "listo", Phone: phone})
 
-	reply, err := e.Agent.RespondThrough(ctx, phone, pending.ID)
+	genCtx, genCancel := context.WithCancel(ctx)
+	defer genCancel()
+	gen := &activeReply{throughID: pending.ID, cancel: genCancel}
+	e.mu.Lock()
+	e.active[phone] = gen
+	e.mu.Unlock()
+	reply, err := e.Agent.RespondThrough(genCtx, phone, pending.ID)
+	superseded := e.finishActive(phone, gen)
 	if err != nil {
+		if superseded {
+			// A newer message arrived while the AI was answering: drop this
+			// answer silently so the scheduled reply covers every pending
+			// message. System instructions already produced by a committed
+			// tool (for example payment details after confirming an order)
+			// must still reach the customer.
+			for _, b := range reply.After {
+				if err := e.deliverAutomatic(ctx, contact, store.SenderSystem, b, pending.ID, false); err != nil {
+					break
+				}
+			}
+			return
+		}
 		e.Log.Printf("agente %s: %v", phone, err)
 		e.Store.Audit(ctx, phone, "sistema", "error_ia", err.Error())
 		msg := "La IA no pudo responder: " + llm.Friendly(err) + " Responde tú este chat mientras tanto."
