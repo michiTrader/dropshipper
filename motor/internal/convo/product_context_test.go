@@ -56,3 +56,42 @@ func TestSellerAsksForProductBeforeGuessing(t *testing.T) {
 		})
 	}
 }
+
+// Two quick messages, precio and the short name heli, must quote the
+// helicopter instead of asking which product the customer means.
+func TestPriceThenHeliUsesTheHelicopter(t *testing.T) {
+	r := newRig(t, manualNegocio())
+	r.eng.Debounce = 50 * time.Millisecond
+	r.eng.BubblePause = -1
+	ctx := t.Context()
+	if _, err := r.sv.Catalog.Save(ctx, catalog.Product{SKU: "HELI", Name: "Helicóptero a control remoto", Active: true,
+		Offers: []catalog.Offer{{ID: "1x", Units: 1, Price: 89900}}}); err != nil {
+		t.Fatal(err)
+	}
+	const phone = "sim-heli"
+	r.llm.push(text("El Helicóptero a control remoto cuesta $89.900."))
+	if err := r.eng.HandleInbound(ctx, Inbound{Phone: phone, WAID: "h1", Text: "precio", Simulated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.eng.HandleInbound(ctx, Inbound{Phone: phone, WAID: "h2", Text: "heli", Simulated: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r, phone, 1)
+	out := lastOut(t, r.st, phone)
+	if len(out) != 1 || !strings.Contains(out[0].Body, "89.900") {
+		t.Fatalf("respuesta: %+v", out)
+	}
+	if len(r.llm.seen) != 1 {
+		t.Fatalf("debía responder la IA con el producto identificado, llamadas: %d", len(r.llm.seen))
+	}
+	joined := ""
+	for _, m := range r.llm.seen[0].Messages {
+		joined += m.Content + "\n"
+	}
+	if !strings.Contains(joined, "producto identificado en este hilo es Helicóptero a control remoto") {
+		t.Fatalf("no se identificó el helicóptero en el prompt")
+	}
+	if !strings.Contains(joined, "precio") || !strings.Contains(joined, "heli") {
+		t.Fatalf("faltó alguno de los dos mensajes en el prompt")
+	}
+}

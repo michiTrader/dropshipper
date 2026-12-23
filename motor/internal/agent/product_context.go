@@ -55,6 +55,60 @@ func customerWrittenText(body string) string {
 	return body
 }
 
+// genericNameWords are words that don't identify a product by themselves:
+// connectors, ordinary adjectives and words present in almost any chat. They
+// are skipped when a product name is matched word by word or by a short form.
+var genericNameWords = map[string]bool{
+	"al": true, "algo": true, "ahora": true, "antes": true, "aqui": true,
+	"bien": true, "buena": true, "buenas": true, "bueno": true, "buenos": true, "busca": true, "busco": true,
+	"cada": true, "casa": true, "ciudad": true, "color": true, "colores": true, "como": true,
+	"compra": true, "comprar": true, "con": true, "control": true, "correo": true, "cosa": true, "cosas": true,
+	"cual": true, "cuales": true, "cuando": true, "cuanta": true, "cuantas": true, "cuanto": true, "cuantos": true,
+	"cuesta": true, "cuestan": true, "de": true, "decir": true, "del": true, "departamento": true, "desde": true,
+	"despues": true, "detalle": true, "detalles": true, "dia": true, "dias": true, "dime": true,
+	"direccion": true, "donde": true, "el": true, "en": true, "entre": true, "envian": true, "envio": true,
+	"es": true, "esa": true, "ese": true, "eso": true, "esta": true, "estas": true, "este": true, "esto": true,
+	"estos": true, "gracias": true, "hace": true, "hacen": true, "hacer": true, "hago": true, "hasta": true,
+	"hola": true, "info": true, "informacion": true, "inalambrica": true, "inalambrico": true, "inteligente": true,
+	"kit": true, "la": true, "las": true, "le": true, "lo": true, "los": true, "luego": true,
+	"maneja": true, "manejan": true, "marca": true, "mas": true, "medidas": true, "menos": true,
+	"mira": true, "mire": true, "modelo": true, "mucha": true, "muchas": true, "mucho": true, "muchos": true,
+	"muy": true, "nada": true, "necesito": true, "necesitamos": true, "negro": true, "negra": true, "noche": true,
+	"noches": true, "nombre": true, "nuevo": true, "nueva": true, "nunca": true, "o": true, "oiga": true,
+	"original": true, "otra": true, "otras": true, "otro": true, "otros": true, "oye": true, "pago": true,
+	"pagar": true, "para": true, "pedido": true, "pedidos": true, "pero": true, "poco": true, "poca": true,
+	"poder": true, "podria": true, "podrias": true, "por": true, "porque": true, "portatil": true, "precio": true,
+	"premium": true, "profesional": true, "puede": true, "pueden": true, "puedes": true, "puedo": true,
+	"que": true, "queda": true, "quedan": true, "quien": true, "quienes": true, "quiero": true, "quiere": true,
+	"quieren": true, "quisiera": true, "recargable": true, "remota": true, "remoto": true, "rojo": true, "roja": true,
+	"saber": true, "sale": true, "salen": true, "se": true, "segun": true, "señor": true, "señora": true,
+	"seria": true, "serian": true, "siempre": true, "sin": true, "sobre": true, "solo": true, "su": true, "sus": true,
+	"tambien": true, "tanto": true, "telefono": true, "tener": true, "tengo": true, "tiene": true, "tienen": true,
+	"tienes": true, "todo": true, "todos": true, "toda": true, "todas": true, "vale": true, "vende": true,
+	"venden": true, "vendes": true, "venir": true, "verde": true, "volador": true, "voladora": true, "y": true,
+	"ya": true, "yo": true,
+}
+
+// productAbbreviation reports whether tok is a natural short form of word,
+// such as heli for helicoptero or bici for bicicleta. It needs a distinctive
+// prefix and rejects common words, so para or esta never pick a product.
+func productAbbreviation(tok, word string) bool {
+	t, w := []rune(tok), []rune(word)
+	if len(t) < 4 || len(t) >= len(w) || len(w)-len(t) < 3 || genericNameWords[tok] {
+		return false
+	}
+	return strings.HasPrefix(word, tok)
+}
+
+func containsToken(tokens []string, want string) bool {
+	for _, tok := range tokens {
+		if tok == want {
+			return true
+		}
+	}
+	return false
+}
+
 func namedProduct(text string, products []catalog.Product) (catalog.Product, bool) {
 	text = " " + productWords(text) + " "
 	var match catalog.Product
@@ -68,22 +122,40 @@ func namedProduct(text string, products []catalog.Product) (catalog.Product, boo
 		}
 		match = p
 	}
-	if match.SKU == "" {
-		// Accept a distinctive first word such as “pizarra” or “pizarras”
-		// when it identifies exactly one product in the active catalog.
-		for _, p := range products {
-			words := strings.Fields(productWords(p.Name))
-			if len(words) == 0 || len(words[0]) < 5 {
+	if match.SKU != "" {
+		return match, true
+	}
+	// Accept a distinctive word of the name (for example pizarra, helicóptero)
+	// or its natural short form (heli, bici) when it identifies exactly one
+	// product in the active catalog.
+	tokens := strings.Fields(text)
+	for _, p := range products {
+		identified := false
+		for _, word := range strings.Fields(productWords(p.Name)) {
+			if len([]rune(word)) < 4 || genericNameWords[word] {
 				continue
 			}
-			word := words[0]
-			if strings.Contains(text, " "+word+" ") || strings.Contains(text, " "+word+"s ") {
-				if match.SKU != "" {
-					return catalog.Product{}, true
+			if containsToken(tokens, word) || containsToken(tokens, word+"s") || containsToken(tokens, word+"es") {
+				identified = true
+				break
+			}
+			for _, tok := range tokens {
+				if productAbbreviation(tok, word) {
+					identified = true
+					break
 				}
-				match = p
+			}
+			if identified {
+				break
 			}
 		}
+		if !identified {
+			continue
+		}
+		if match.SKU != "" {
+			return catalog.Product{}, true
+		}
+		match = p
 	}
 	return match, match.SKU != ""
 }
