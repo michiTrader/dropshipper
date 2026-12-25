@@ -153,7 +153,7 @@ func (s *Server) processWhatsAppWebhook(ctx context.Context, body []byte) error 
 		if m.From == "" || m.ID == "" {
 			continue
 		}
-		in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp}
+		in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp, QuotedWAID: m.QuotedID}
 		if s.Catalog != nil {
 			if product, ok := s.Catalog.ProductByAd(m.AdID); ok {
 				in.AdSKU = product.SKU

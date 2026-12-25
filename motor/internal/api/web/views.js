@@ -8,6 +8,12 @@ function msgHTML(m, simulator) {
   const side = m.direction === 'in' ? 'in' : 'out';
   const who = SENDER_LABEL[m.sender] || '';
   let body = waFormat(m.body || '');
+  let quote = '';
+  if (m.quoted_text) {
+    const from = { negocio: 'Tienda', cliente: 'Cliente' }[m.quoted_from] || 'Mensaje citado';
+    const text = String(m.quoted_text);
+    quote = `<div class="quote" style="font-size:12px;opacity:.8;border-left:3px solid currentColor;padding-left:6px;margin-bottom:4px;white-space:pre-wrap">↪ ${esc(from)}: ${esc(text.length > 160 ? text.slice(0, 160) + '…' : text)}</div>`;
+  }
   const asset = /^producto:([\w-]+):(\d+)$/.exec(m.media_path || '');
   const assetURL = asset ? `/api/materiales-producto/${encodeURIComponent(asset[1])}/${asset[2]}${S.token ? '?token=' + encodeURIComponent(S.token) : ''}` : '';
   if (m.kind === 'video' && (assetURL || m.media_path)) {
@@ -27,7 +33,7 @@ function msgHTML(m, simulator) {
   const ticks = { enviado: 'enviado a WhatsApp', sent: 'enviado a WhatsApp', delivered: 'entregado', read: 'leído', fallido: 'no se pudo enviar', failed: 'no entregado', simulado: '', sin_whatsapp: 'sin WhatsApp' }[m.status] ?? '';
   const late = m.status === 'tardio' ? 'llegó tarde: la IA no lo respondió' : '';
   const meta = [simulator && m.sender === 'cliente' ? '' : who, fmtTime(m.created_at), side === 'out' ? ticks : late].filter(Boolean).join(' · ');
-  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}" data-time="${Date.parse(m.created_at) || 0}">${body}<span class="meta">${esc(meta)}</span></div>`;
+  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}" data-time="${Date.parse(m.created_at) || 0}">${quote}${body}<span class="meta">${esc(meta)}</span></div>`;
 }
 
 // IDs track arrival/pagination, timestamps track the actual WhatsApp order.

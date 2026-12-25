@@ -188,7 +188,8 @@ func serve(dir string, lg *log.Logger) error {
 
 	h.Web.SetHandlers(
 		func(ctx context.Context, m whatsweb.Message) {
-			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At, ReviewOnly: m.ReviewOnly}
+			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At, ReviewOnly: m.ReviewOnly,
+				QuotedWAID: m.QuotedID, QuotedText: m.QuotedText}
 			if err := engine.HandleInbound(ctx, in); err != nil {
 				lg.Printf("mensaje de %s: %v", m.Phone, err)
 			}

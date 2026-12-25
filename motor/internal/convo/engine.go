@@ -54,6 +54,10 @@ type Inbound struct {
 	Simulated  bool
 	At         time.Time
 	ReviewOnly bool
+	// QuotedWAID is the WhatsApp id of the message the customer replied to;
+	// QuotedText is its preview when the channel provides it (WhatsApp Web).
+	QuotedWAID string
+	QuotedText string
 }
 
 // Engine wires storage, the agent, the sales service and the channels.
@@ -221,9 +225,11 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 			status = store.MsgLate
 		}
 	}
+	quotedID, quotedText, quotedFrom := e.resolveQuote(ctx, in.QuotedWAID, in.QuotedText)
 	msg, err := e.Store.AddMessage(ctx, store.Message{
 		Phone: in.Phone, Direction: store.DirIn, Sender: store.SenderCustomer,
 		Kind: in.Kind, Body: in.Text, MediaPath: in.MediaPath, WAID: in.WAID, CreatedAt: in.At, Status: status, AdSKU: in.AdSKU,
+		QuotedID: quotedID, QuotedText: quotedText, QuotedFrom: quotedFrom,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		return nil // Meta retried the webhook: already handled.

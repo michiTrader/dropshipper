@@ -215,6 +215,12 @@ func (s *Store) migrate() error {
 	if err := s.ensureColumn("messages", "ad_sku", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	// WhatsApp replies quote an earlier message; keep the reference and its text.
+	for _, column := range []string{"quoted_id", "quoted_text", "quoted_from"} {
+		if err := s.ensureColumn("messages", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
 	// Databases created before rejection reasons existed gain the column here.
 	if err := s.ensureColumn("orders", "reject_reason", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
@@ -457,6 +463,11 @@ const (
 	SenderAI       = "ia"
 	SenderOwner    = "dueno"
 	SenderSystem   = "sistema"
+
+	// QuoteFromCustomer / QuoteFromBusiness tell whose message a WhatsApp
+	// reply quoted.
+	QuoteFromCustomer = "cliente"
+	QuoteFromBusiness = "negocio"
 )
 
 // Message is one chat bubble.
@@ -474,6 +485,11 @@ type Message struct {
 	CreatedAt  time.Time `json:"created_at"`
 	ReplyToID  int64     `json:"-"`
 	Transcript string    `json:"transcript,omitempty"`
+	// QuotedID/QuotedText/QuotedFrom describe the message a WhatsApp reply
+	// points to (the customer used "Responder" on it).
+	QuotedID   string `json:"quoted_id,omitempty"`
+	QuotedText string `json:"quoted_text,omitempty"`
+	QuotedFrom string `json:"quoted_from,omitempty"`
 }
 
 // ErrDuplicate is returned when a WhatsApp message id was already stored
@@ -495,8 +511,8 @@ func (s *Store) AddMessage(ctx context.Context, m Message) (Message, error) {
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO messages(phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, ad_sku) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		m.Phone, m.Direction, m.Sender, m.Kind, m.Body, m.MediaPath, m.WAID, m.Status, m.CreatedAt, m.ReplyToID, m.AdSKU)
+		`INSERT INTO messages(phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, ad_sku, quoted_id, quoted_text, quoted_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.Phone, m.Direction, m.Sender, m.Kind, m.Body, m.MediaPath, m.WAID, m.Status, m.CreatedAt, m.ReplyToID, m.AdSKU, m.QuotedID, m.QuotedText, m.QuotedFrom)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return m, ErrDuplicate
@@ -555,7 +571,7 @@ func (s *Store) SetMessageWAID(ctx context.Context, id int64, waID, status strin
 	return err
 }
 
-const messageCols = `id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, transcript, ad_sku`
+const messageCols = `id, phone, direction, sender, kind, body, media_path, wa_id, status, created_at, reply_to_id, transcript, ad_sku, quoted_id, quoted_text, quoted_from`
 
 func (s *Store) SetAudioTranscript(ctx context.Context, id int64, transcript string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE messages SET transcript = ? WHERE id = ? AND direction = 'in' AND kind = 'audio'`, transcript, id)
@@ -571,7 +587,7 @@ func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]Mes
 	var out []Message
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.ID, &m.Phone, &m.Direction, &m.Sender, &m.Kind, &m.Body, &m.MediaPath, &m.WAID, &m.Status, &m.CreatedAt, &m.ReplyToID, &m.Transcript, &m.AdSKU); err != nil {
+		if err := rows.Scan(&m.ID, &m.Phone, &m.Direction, &m.Sender, &m.Kind, &m.Body, &m.MediaPath, &m.WAID, &m.Status, &m.CreatedAt, &m.ReplyToID, &m.Transcript, &m.AdSKU, &m.QuotedID, &m.QuotedText, &m.QuotedFrom); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -610,6 +626,23 @@ func (s *Store) RecentMessagesThrough(ctx context.Context, phone string, n int, 
 		AND (? = 0 OR id <= ? OR (reply_to_id > 0 AND reply_to_id < ?))
 		ORDER BY id DESC LIMIT ?
 	) ORDER BY CASE WHEN reply_to_id > 0 THEN reply_to_id ELSE id END, id`, phone, phone, phone, throughID, throughID, throughID, n)
+}
+
+// MessageByWAID finds a stored message by its WhatsApp id. It is used to
+// resolve the message a customer quoted with WhatsApp's reply action.
+func (s *Store) MessageByWAID(ctx context.Context, waID string) (Message, error) {
+	waID = strings.TrimSpace(waID)
+	if waID == "" {
+		return Message{}, ErrNotFound
+	}
+	ms, err := s.queryMessages(ctx, `SELECT `+messageCols+` FROM messages WHERE wa_id = ? LIMIT 1`, waID)
+	if err != nil {
+		return Message{}, err
+	}
+	if len(ms) == 0 {
+		return Message{}, ErrNotFound
+	}
+	return ms[0], nil
 }
 
 // GetMessage returns one message.
