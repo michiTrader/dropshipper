@@ -5,12 +5,10 @@ package api
 import (
 	"context"
 	"crypto/subtle"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -21,9 +19,12 @@ import (
 	"sync"
 	"time"
 
+	webassets "github.com/michiTrader/dropshipper/motor/internal/api/web"
 	"github.com/michiTrader/dropshipper/motor/internal/catalog"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
+	"github.com/michiTrader/dropshipper/motor/internal/geo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
+	"github.com/michiTrader/dropshipper/motor/internal/pilotbridge"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
@@ -34,9 +35,6 @@ import (
 
 // Version is the Motor version shown in the panel.
 const Version = "0.2.0"
-
-//go:embed web
-var webFS embed.FS
 
 // Server holds everything the handlers need.
 type Server struct {
@@ -49,12 +47,18 @@ type Server struct {
 	Zones    *rules.ZoneRules
 	Shipping *shipping.Service
 	MediaDir string
-	Log      *log.Logger
-	Started  time.Time
+	// CloudPanelOrigin enables strict, single-owner cloud access. Empty preserves desktop behavior.
+	CloudPanelOrigin      string
+	PrivatePilotBridgeKey string
+	TeamAccess            bool
+	teamAuthorizer        func(context.Context, string) int
+	Log                   *log.Logger
+	Started               time.Time
 
 	logins      mcpLogins // Dropi logins in progress
 	dropkiller  dropkillerConnection
 	chatAvatars sync.Map // cache of supplier image URLs by exact product reference
+	zonesMu     sync.Mutex // serialises zone rule edits from the panel
 }
 
 // Handler builds the HTTP routes.
@@ -71,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /dropi/callback", s.dropiCallback)
 	mux.HandleFunc("GET /dropkiller/callback", s.dropkillerCallback)
 	mux.HandleFunc("POST /api/acceso/sesion", s.panelLogin)
+	mux.HandleFunc("POST "+pilotbridge.Path, s.privatePilotLogin)
 	mux.HandleFunc("DELETE /api/acceso/sesion", s.panelLogout)
 
 	// Panel API (admin token).
@@ -96,9 +101,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/contactos/{phone}/borrador-laia/enviar", s.sendChatDraft)
 	api.HandleFunc("POST /api/contactos/{phone}/pausar", s.pause)
 	api.HandleFunc("POST /api/contactos/{phone}/reiniciar-contexto", s.resetChatContext)
+	api.HandleFunc("POST /api/contactos/{phone}/reiniciar-chat", s.restartChat)
 	api.HandleFunc("POST /api/contactos/{phone}/responder", s.forceReply)
 	api.HandleFunc("POST /api/contactos/{phone}/leido", s.markRead)
 	api.HandleFunc("POST /api/contactos/{phone}/archivar", s.archive)
+	api.HandleFunc("POST /api/contactos/devolver-todos", s.resumeAll)
 	api.HandleFunc("GET /api/pedidos", s.orders)
 	api.HandleFunc("GET /api/pedidos/{id}", s.order)
 	api.HandleFunc("GET /api/pedidos/{id}/volumen", s.orderVolume)
@@ -118,14 +125,28 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/simulador/mensaje", s.simMessage)
 	api.HandleFunc("DELETE /api/simulador/{phone}", s.simReset)
 	api.HandleFunc("POST /api/zonas/consultar", s.zoneQuery)
+	api.HandleFunc("GET /api/zonas", s.getZones)
+	api.HandleFunc("PUT /api/zonas", s.putZones)
+	api.HandleFunc("POST /api/zonas/deshacer", s.undoZones)
+	api.HandleFunc("POST /api/autonomia/simular", s.simulateAutoApproval)
 	api.HandleFunc("GET /media/{file}", s.media)
 	mux.Handle("/api/", s.auth(api))
 	mux.Handle("/media/", s.auth(api))
 
 	// Static panel.
-	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("/", noCache(http.FileServerFS(sub)))
-	return logRequests(s.Log, mux)
+	mux.Handle("/", noCache(http.FileServerFS(webassets.FS)))
+	if s.CloudPanelOrigin == "" {
+		return logRequests(s.Log, mux)
+	}
+	return logRequests(s.Log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.URL.Query().Has("token") {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "no envíes el token en la URL"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // ---------- auth & helpers ----------
@@ -157,7 +178,30 @@ func isLocal(r *http.Request) bool {
 // exposed to the internet by mistake never serves its data to strangers.
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.TeamAccess {
+			w.Header().Set("Cache-Control", "no-store")
+			if s.teamProbe(r) {
+				if s.cloudPanelRequest(w, r) {
+					next.ServeHTTP(w, r)
+				}
+				return
+			}
+			if s.requireTeamAccess(w, r) {
+				next.ServeHTTP(w, r)
+			}
+			return
+		}
 		want := s.Settings.AdminToken()
+		if s.CloudPanelOrigin != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			if !s.cloudPanelRequest(w, r) {
+				return
+			}
+			if !strongCloudToken(want) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "acceso de nube no configurado"})
+				return
+			}
+		}
 		if want == "" {
 			if isLocal(r) {
 				next.ServeHTTP(w, r)
@@ -170,7 +214,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
+		if got == "" && s.CloudPanelOrigin == "" {
 			got = r.URL.Query().Get("token") // EventSource and <img> cannot set headers
 		}
 		if got == "" && s.validPanelSession(r, want) {
@@ -182,7 +226,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token inválido", "requiere_token": true})
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "token inválido", "requiere_token": true, "enlace_saas_privado": s.PrivatePilotBridgeKey != ""})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -297,10 +341,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			if s.TeamAccess && s.accountRequestStatus(r) != 204 {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
 		case ev, ok := <-ch:
 			if !ok {
+				return
+			}
+			if s.TeamAccess && s.accountRequestStatus(r) != 204 {
 				return
 			}
 			b, _ := json.Marshal(ev)
@@ -374,6 +424,24 @@ func (s *Server) resetChatContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]int64{"contexto_desde": id})
 }
 
+// restartChat deletes the whole conversation of a contact (messages, notes
+// and drafts) so the AI starts from zero. Real orders are kept.
+func (s *Server) restartChat(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Confirm bool `json:"confirmar"`
+	}
+	if err := readJSON(r, &in); err != nil || !in.Confirm {
+		writeErr(w, errors.New("confirma que quieres reiniciar el chat"))
+		return
+	}
+	res, err := s.Engine.RestartChat(r.Context(), r.PathValue("phone"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "mensajes": res.Messages, "borradores": res.Drafts, "avisos": res.Alerts})
+}
+
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	var ms []store.Message
@@ -436,8 +504,29 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "paused": in.Paused})
 }
 
+// resumeAll hands every paused real chat back to the AI. The owner confirms it
+// from Ajustes; it also runs when the mode switches to automatic replies.
+func (s *Server) resumeAll(w http.ResponseWriter, r *http.Request) {
+	n := 0
+	if s.Engine != nil {
+		n = s.Engine.ResumeRealChats(r.Context())
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "chats_devueltos": n})
+}
+
 func (s *Server) forceReply(w http.ResponseWriter, r *http.Request) {
 	phone := r.PathValue("phone")
+	if s.Engine.Manual() {
+		c, err := s.Store.GetContact(r.Context(), phone)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !c.Simulated {
+			writeJSON(w, 409, map[string]string{"error": "Modo manual asistido: pide un borrador y revísalo antes de enviarlo."})
+			return
+		}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
@@ -531,7 +620,7 @@ func (s *Server) order(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"pedido": o, "faltan": sales.Missing(o), "resumen": s.Sales.Summary(o)})
+	writeJSON(w, 200, map[string]any{"pedido": o, "faltan": s.Sales.MissingFields(o), "resumen": s.Sales.Summary(o)})
 }
 
 func (s *Server) orderAction(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context, id int64) (store.Order, error)) {
@@ -700,6 +789,13 @@ func (s *Server) zoneQuery(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
+	}
+	// The panel tester may only type the city: deduce the department the same
+	// way the order flow does, unless the name exists in several departments.
+	if strings.TrimSpace(in.Departamento) == "" && strings.TrimSpace(in.Ciudad) != "" && !geo.Ambiguous(in.Ciudad) {
+		if m, ok := geo.Find("", in.Ciudad); ok {
+			in.Departamento, in.Ciudad = m.Department, m.Name
+		}
 	}
 	if in.Total <= 0 {
 		p := s.Catalog.Default()

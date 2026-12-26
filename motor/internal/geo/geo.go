@@ -119,6 +119,28 @@ func Find(department, city string) (Municipality, bool) {
 	return cands[0], true
 }
 
+// Ambiguous reports whether a city name exists in more than one department
+// (e.g. "La Unión", "San Pedro"): the department must then be asked, because
+// it cannot be deduced from the city alone.
+func Ambiguous(city string) bool {
+	once.Do(load)
+	c := Normalize(city)
+	if c == "" || c == "bogota" || c == "bogota dc" || c == "bogota d c" {
+		return false
+	}
+	cands := byCity[c]
+	if len(cands) < 2 {
+		return false
+	}
+	dept := cands[0].Code[:2]
+	for _, m := range cands[1:] {
+		if m.Code[:2] != dept {
+			return true
+		}
+	}
+	return false
+}
+
 // ByCode returns a municipality from its 5- or 7-digit code.
 func ByCode(code string) (Municipality, bool) {
 	once.Do(load)

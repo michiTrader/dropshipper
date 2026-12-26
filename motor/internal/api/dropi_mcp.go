@@ -102,6 +102,15 @@ func (s *Server) mcpConnect(w http.ResponseWriter, r *http.Request) {
 // public on purpose (the browser arrives from another site); the one-use state
 // created in mcpConnect is what proves the owner started it.
 func (s *Server) dropiCallback(w http.ResponseWriter, r *http.Request) {
+	if s.TeamAccess {
+		if !s.cloudPanelRequest(w, r) {
+			return
+		}
+		if s.accountRequestStatus(r) != 204 {
+			http.Error(w, "Acceso al negocio no autorizado", 401)
+			return
+		}
+	}
 	q := r.URL.Query()
 	p, ok := s.logins.take(q.Get("state"))
 	if !ok {

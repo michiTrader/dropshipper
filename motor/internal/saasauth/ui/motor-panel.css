@@ -1,0 +1,13 @@
+.scoped-motor .preview-title{display:flex;gap:10px;align-items:center;min-width:0;overflow-wrap:anywhere}
+.scoped-motor .preview-title img{width:36px;height:36px;flex:none}
+.scoped-motor .preview-title small{display:block}
+.scoped-motor #preview-status{margin:0 0 16px}
+.scoped-motor .chat-layout{min-height:320px;height:auto;max-height:65vh}
+.scoped-motor .chat-pane{min-height:260px;max-height:65vh}
+.scoped-motor .chat-list button{display:block;text-align:left;width:100%;margin:0 0 8px;white-space:normal}
+.scoped-motor .chat-list button[aria-current=true]{color:var(--accent)}
+.scoped-motor .bubble{white-space:pre-wrap;overflow-wrap:anywhere}
+.scoped-motor .table-wrap{overflow:auto}
+.scoped-motor nav a[aria-current=page]{color:var(--accent);background:var(--inset);box-shadow:var(--sink)}
+.scoped-motor [hidden]{display:none!important}
+@media(max-width:760px){.scoped-motor .appbar{flex-wrap:wrap;gap:8px}.scoped-motor .chat-layout{display:grid;grid-template-columns:1fr;height:auto;max-height:none}.scoped-motor .chat-list{max-height:200px;overflow:auto}.scoped-motor .chat-pane{max-height:45vh;min-height:220px}.scoped-motor nav a span{display:block;white-space:normal;font-size:.83rem}}

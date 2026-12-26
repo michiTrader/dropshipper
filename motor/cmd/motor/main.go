@@ -30,6 +30,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/config"
 	"github.com/michiTrader/dropshipper/motor/internal/convo"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
+	"github.com/michiTrader/dropshipper/motor/internal/pilotbridge"
 	"github.com/michiTrader/dropshipper/motor/internal/rules"
 	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
@@ -101,6 +102,27 @@ func serve(dir string, lg *log.Logger) error {
 	}
 	defer a.close()
 	cfg := a.cfg
+	cloudOrigin := os.Getenv("CLOUD_PANEL_ORIGIN")
+	if err := api.ValidateCloudPanel(cloudOrigin, cfg.BindHost, a.set.AdminToken()); err != nil {
+		return err
+	}
+	bridgeKey := os.Getenv("DS_PRIVATE_BRIDGE_KEY")
+	if bridgeKey != "" {
+		if cloudOrigin == "" {
+			return errors.New("el enlace privado requiere Motor HTTPS")
+		}
+		if err := pilotbridge.ValidateKey(bridgeKey); err != nil {
+			return err
+		}
+	}
+	teamAccess := os.Getenv("DS_TEAM_ACCESS") == "1"
+	if teamAccess && (cloudOrigin == "" || bridgeKey == "") {
+		return errors.New("el equipo requiere enlace privado HTTPS")
+	}
+	manualOnly := os.Getenv("CLOUD_MANUAL_ASSISTED") == "1"
+	if manualOnly && (cloudOrigin == "" || bridgeKey == "") {
+		return errors.New("modo conectado requiere enlace privado HTTPS")
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(cfg.BindHost, fmt.Sprint(cfg.Port)))
 	if err != nil {
 		return err
@@ -116,6 +138,7 @@ func serve(dir string, lg *log.Logger) error {
 	}
 
 	h := hub.New()
+	h.CloudOrigin = cloudOrigin
 	h.Manager = a.set
 	mediaDir := filepath.Join(cfg.DataDir, "media")
 	// WhatsApp Web (linked phone). It stays idle until that channel is selected.
@@ -150,17 +173,23 @@ func serve(dir string, lg *log.Logger) error {
 		}
 		return 24 * time.Hour
 	}
+	engine.ManualOnly = manualOnly
+	sv.ManualOnly = manualOnly
 	sv.Notifier = engine
 	defer engine.Close()
 	srv := &api.Server{
 		Settings: a.set, Hub: h, Store: a.st, Engine: engine, Sales: sv, Catalog: a.cat, Zones: zones, Shipping: ship,
-		MediaDir: mediaDir, Log: lg, Started: time.Now().UTC(),
+		MediaDir: mediaDir, CloudPanelOrigin: cloudOrigin, PrivatePilotBridgeKey: bridgeKey, TeamAccess: teamAccess, Log: lg, Started: time.Now().UTC(),
+	}
+	if err := srv.RestoreZones(context.Background()); err != nil {
+		lg.Printf("reglas de zona guardadas no válidas: %v", err)
 	}
 	sv.AfterAutoApproval = srv.ShipAutoApproved
 
 	h.Web.SetHandlers(
 		func(ctx context.Context, m whatsweb.Message) {
-			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At, ReviewOnly: m.ReviewOnly}
+			in := convo.Inbound{Phone: m.Phone, Name: m.Name, Kind: m.Kind, Text: m.Text, MediaPath: m.MediaPath, WAID: m.WAID, At: m.At, ReviewOnly: m.ReviewOnly,
+				QuotedWAID: m.QuotedID, QuotedText: m.QuotedText}
 			if err := engine.HandleInbound(ctx, in); err != nil {
 				lg.Printf("mensaje de %s: %v", m.Phone, err)
 			}

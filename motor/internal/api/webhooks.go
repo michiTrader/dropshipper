@@ -46,7 +46,9 @@ func (s *Server) waWebhook(w http.ResponseWriter, r *http.Request) {
 	if os.Getenv("MOTOR_WEBHOOK_DEBUG") != "" {
 		s.Log.Printf("webhook crudo: %s", body)
 	}
-	if !whatsapp.VerifySignature(s.Settings.Get().WhatsApp.AppSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+	secret := s.Settings.Get().WhatsApp.AppSecret
+	// The public cloud endpoint must fail closed even when credentials are cleared.
+	if (s.CloudPanelOrigin != "" && strings.TrimSpace(secret) == "") || !whatsapp.VerifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
 		s.Log.Printf("webhook WhatsApp con firma inválida (revisa el App Secret en Conexiones > WhatsApp)")
 		http.Error(w, "firma inválida", http.StatusUnauthorized)
 		return
@@ -151,7 +153,7 @@ func (s *Server) processWhatsAppWebhook(ctx context.Context, body []byte) error 
 		if m.From == "" || m.ID == "" {
 			continue
 		}
-		in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp}
+		in := convo.Inbound{Phone: m.From, Name: m.Name, Kind: m.Type, Text: m.Text, WAID: m.ID, At: m.Timestamp, QuotedWAID: m.QuotedID}
 		if s.Catalog != nil {
 			if product, ok := s.Catalog.ProductByAd(m.AdID); ok {
 				in.AdSKU = product.SKU

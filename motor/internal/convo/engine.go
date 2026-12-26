@@ -5,7 +5,9 @@
 // Rules it enforces, so no channel can skip them:
 //   - Customers often send 3 short messages in a row; the engine waits a few
 //     seconds after the last one and answers them together (debounce).
-//   - One answer at a time per customer (no crossed replies).
+//   - One answer at a time per customer (no crossed replies). A message that
+//     arrives while an answer is being prepared cancels that work and the next
+//     reply covers every pending message.
 //   - "Yo tomo": when the AI is paused for a chat, inbound messages are stored
 //     and shown to the owner, and the AI stays silent.
 //   - An image received while an order waits for its advance is registered as
@@ -52,6 +54,10 @@ type Inbound struct {
 	Simulated  bool
 	At         time.Time
 	ReviewOnly bool
+	// QuotedWAID is the WhatsApp id of the message the customer replied to;
+	// QuotedText is its preview when the channel provides it (WhatsApp Web).
+	QuotedWAID string
+	QuotedText string
 }
 
 // Engine wires storage, the agent, the sales service and the channels.
@@ -69,12 +75,24 @@ type Engine struct {
 	Debounce    time.Duration
 	BubblePause time.Duration
 	ReplyWindow func() time.Duration // zero or nil means no channel-specific deadline
+	// ManualOnly is the startup guard of the connected private pilot. While it
+	// is set the panel cannot switch to automatic replies.
+	ManualOnly bool
 
 	mu     sync.Mutex
 	timers map[string]replyTimer
 	locks  map[string]*sync.Mutex
+	// active tracks the answer being generated for a chat so a newer customer
+	// message can cancel it and have every pending message answered together.
+	active map[string]*activeReply
 	wg     sync.WaitGroup
 	closed bool
+}
+
+type activeReply struct {
+	throughID  int64
+	cancel     context.CancelFunc
+	superseded bool
 }
 
 // NewEngine builds an engine with its own event broker.
@@ -85,6 +103,7 @@ func NewEngine(st *store.Store, ag Responder, sv *sales.Service, wa Sender, neg 
 	return &Engine{
 		Store: st, Agent: ag, Sales: sv, WA: wa, Negocio: neg, Events: NewBroker(), Log: lg,
 		timers: map[string]replyTimer{}, locks: map[string]*sync.Mutex{},
+		active: map[string]*activeReply{},
 	}
 }
 
@@ -93,6 +112,13 @@ func (e *Engine) neg() config.Negocio {
 		return config.DefaultNegocio()
 	}
 	return e.Negocio.Get()
+}
+
+// Manual reports whether real chats must be answered by the owner. The startup
+// guard always wins; otherwise the owner chooses the mode in Ajustes and it
+// applies immediately, without restarting.
+func (e *Engine) Manual() bool {
+	return e.ManualOnly || e.neg().Conversacion.ModoManualAsistido
 }
 
 func (e *Engine) debounce() time.Duration {
@@ -199,9 +225,11 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 			status = store.MsgLate
 		}
 	}
+	quotedID, quotedText, quotedFrom := e.resolveQuote(ctx, in.QuotedWAID, in.QuotedText)
 	msg, err := e.Store.AddMessage(ctx, store.Message{
 		Phone: in.Phone, Direction: store.DirIn, Sender: store.SenderCustomer,
 		Kind: in.Kind, Body: in.Text, MediaPath: in.MediaPath, WAID: in.WAID, CreatedAt: in.At, Status: status, AdSKU: in.AdSKU,
+		QuotedID: quotedID, QuotedText: quotedText, QuotedFrom: quotedFrom,
 	})
 	if errors.Is(err, store.ErrDuplicate) {
 		return nil // Meta retried the webhook: already handled.
@@ -250,12 +278,38 @@ func (e *Engine) HandleInbound(ctx context.Context, in Inbound) error {
 			e.Events.Publish(Event{Type: "contacto", Phone: in.Phone})
 		}
 	}
-	if contact.AIPaused {
+	if contact.AIPaused || (e.Manual() && !contact.Simulated) {
 		e.Events.Publish(Event{Type: "alerta", Phone: in.Phone})
 		return nil
 	}
+	// If the AI is still preparing the answer to an older message, cancel that
+	// work now: the answer will be built again with this new message included.
+	e.cancelForNewMessage(in.Phone, msg.ID)
 	e.schedule(in.Phone, e.inboundDelay(ctx, contact, in.Text), true)
 	return nil
+}
+
+// cancelForNewMessage supersedes the answer being generated for an older turn
+// when a newer customer message arrives.
+func (e *Engine) cancelForNewMessage(phone string, newerID int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	a := e.active[phone]
+	if a != nil && a.throughID < newerID && !a.superseded {
+		a.superseded = true
+		a.cancel()
+	}
+}
+
+// finishActive removes the generation marker and reports whether a newer
+// message superseded it while it was being prepared.
+func (e *Engine) finishActive(phone string, a *activeReply) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.active[phone] == a {
+		delete(e.active, phone)
+	}
+	return a.superseded
 }
 
 // RecordSynced stores messages already present on a linked business app or
@@ -307,7 +361,7 @@ func (e *Engine) RunPendingReplies(ctx context.Context) {
 }
 
 func (e *Engine) resumePendingReplies(ctx context.Context) {
-	if !e.waReady() {
+	if e.Manual() || !e.waReady() {
 		return
 	}
 	pending, err := e.Store.PendingWhatsAppReplies(ctx)
@@ -410,7 +464,7 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	defer l.Unlock()
 
 	contact, err := e.Store.GetContact(ctx, phone)
-	if err != nil || contact.AIPaused {
+	if err != nil || contact.AIPaused || (e.Manual() && !contact.Simulated) {
 		return
 	}
 	pending, err := e.Store.PendingReply(ctx, phone)
@@ -436,8 +490,28 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 	// showing "escribiendo...".
 	defer e.Events.Publish(Event{Type: "listo", Phone: phone})
 
-	reply, err := e.Agent.RespondThrough(ctx, phone, pending.ID)
+	genCtx, genCancel := context.WithCancel(ctx)
+	defer genCancel()
+	gen := &activeReply{throughID: pending.ID, cancel: genCancel}
+	e.mu.Lock()
+	e.active[phone] = gen
+	e.mu.Unlock()
+	reply, err := e.Agent.RespondThrough(genCtx, phone, pending.ID)
+	superseded := e.finishActive(phone, gen)
 	if err != nil {
+		if superseded {
+			// A newer message arrived while the AI was answering: drop this
+			// answer silently so the scheduled reply covers every pending
+			// message. System instructions already produced by a committed
+			// tool (for example payment details after confirming an order)
+			// must still reach the customer.
+			for _, b := range reply.After {
+				if err := e.deliverAutomatic(ctx, contact, store.SenderSystem, b, pending.ID, false); err != nil {
+					break
+				}
+			}
+			return
+		}
 		e.Log.Printf("agente %s: %v", phone, err)
 		e.Store.Audit(ctx, phone, "sistema", "error_ia", err.Error())
 		msg := "La IA no pudo responder: " + llm.Friendly(err) + " Responde tú este chat mientras tanto."
@@ -478,7 +552,12 @@ func (e *Engine) reply(ctx context.Context, phone string, scheduled bool) {
 		if e.deliverProductAttachment(ctx, contact, pending.ID, *reply.Media) {
 			sent = true
 		} else {
-			reply.Bubbles = []string{"El archivo no pudo salir en este momento. Si quieres, te cuento por aquí lo que necesites del producto."}
+			// The customer must never read about an internal file failure. The
+			// answer keeps only what does not promise a file, and the owner gets
+			// an alert to send it by hand.
+			_, _ = e.Store.AddAlert(ctx, store.Alert{Phone: phone, Kind: store.AlertError,
+				Message: "No se pudo enviar el archivo del producto a este chat. Revísalo y envíalo tú."})
+			e.Events.Publish(Event{Type: "alerta", Phone: phone})
 		}
 	}
 	for i, b := range reply.Bubbles {
@@ -571,6 +650,15 @@ func (e *Engine) OwnerSend(ctx context.Context, phone, text string) error {
 
 // SetPaused pauses ("Yo tomo") or resumes the AI for a chat.
 func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error {
+	if e.Manual() && !paused {
+		c, err := e.Store.GetContact(ctx, phone)
+		if err != nil {
+			return err
+		}
+		if !c.Simulated {
+			return errors.New("El piloto está en modo manual asistido; aprueba cada mensaje desde el chat.")
+		}
+	}
 	gate := e.lockFor("\x00" + phone)
 	gate.Lock()
 	defer gate.Unlock()
@@ -596,9 +684,42 @@ func (e *Engine) SetPaused(ctx context.Context, phone string, paused bool) error
 	return nil
 }
 
+// ResumeRealChats hands every paused real chat back to the AI. It runs when
+// the owner switches to automatic replies, so no chat stays silently waiting
+// for a draft. It never answers an old conversation out of the blue: pending
+// replies are picked up by the regular sweep, which respects the reply window.
+// It returns how many chats were resumed.
+func (e *Engine) ResumeRealChats(ctx context.Context) int {
+	if e.Manual() {
+		return 0
+	}
+	contacts, err := e.Store.PausedRealContacts(ctx)
+	if err != nil {
+		e.Log.Printf("buscar chats en pausa: %v", err)
+		return 0
+	}
+	n := 0
+	for _, c := range contacts {
+		if err := e.Store.SetAIPaused(ctx, c.Phone, false); err != nil {
+			e.Log.Printf("devolver el chat a la IA: %v", err)
+			continue
+		}
+		e.Store.Audit(ctx, c.Phone, "dueno", "ia_reanudada", "")
+		e.Events.Publish(Event{Type: "contacto", Phone: c.Phone})
+		n++
+	}
+	return n
+}
+
 // NotifyCustomer implements sales.Notifier: system messages (approval,
 // tracking number, payment received) go into the chat and over WhatsApp.
 func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
+	if e.Manual() {
+		// Preserve an auditable notice rather than sending an unsolicited system message.
+		_, _ = e.Store.AddAlert(ctx, store.Alert{Phone: phone, Kind: store.AlertInfo, Message: "Aviso pendiente de revisión manual: " + text})
+		e.Events.Publish(Event{Type: "alerta", Phone: phone})
+		return nil
+	}
 	c, err := e.Store.GetContact(ctx, phone)
 	if err != nil {
 		return err
@@ -611,7 +732,7 @@ func (e *Engine) NotifyCustomer(ctx context.Context, phone, text string) error {
 func (e *Engine) NotifyOwner(ctx context.Context, text string) {
 	e.Events.Publish(Event{Type: "alerta", Text: text})
 	owner := strings.TrimSpace(e.neg().Notificar.WhatsAppDueno)
-	if owner == "" || !e.waReady() {
+	if e.Manual() || owner == "" || !e.waReady() {
 		return
 	}
 	go func() {

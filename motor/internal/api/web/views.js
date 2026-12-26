@@ -8,6 +8,12 @@ function msgHTML(m, simulator) {
   const side = m.direction === 'in' ? 'in' : 'out';
   const who = SENDER_LABEL[m.sender] || '';
   let body = waFormat(m.body || '');
+  let quote = '';
+  if (m.quoted_text) {
+    const from = { negocio: 'Tienda', cliente: 'Cliente' }[m.quoted_from] || 'Mensaje citado';
+    const text = String(m.quoted_text);
+    quote = `<div class="quote" style="font-size:12px;opacity:.8;border-left:3px solid currentColor;padding-left:6px;margin-bottom:4px;white-space:pre-wrap">↪ ${esc(from)}: ${esc(text.length > 160 ? text.slice(0, 160) + '…' : text)}</div>`;
+  }
   const asset = /^producto:([\w-]+):(\d+)$/.exec(m.media_path || '');
   const assetURL = asset ? `/api/materiales-producto/${encodeURIComponent(asset[1])}/${asset[2]}${S.token ? '?token=' + encodeURIComponent(S.token) : ''}` : '';
   if (m.kind === 'video' && (assetURL || m.media_path)) {
@@ -27,7 +33,7 @@ function msgHTML(m, simulator) {
   const ticks = { enviado: 'enviado a WhatsApp', sent: 'enviado a WhatsApp', delivered: 'entregado', read: 'leído', fallido: 'no se pudo enviar', failed: 'no entregado', simulado: '', sin_whatsapp: 'sin WhatsApp' }[m.status] ?? '';
   const late = m.status === 'tardio' ? 'llegó tarde: la IA no lo respondió' : '';
   const meta = [simulator && m.sender === 'cliente' ? '' : who, fmtTime(m.created_at), side === 'out' ? ticks : late].filter(Boolean).join(' · ');
-  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}" data-time="${Date.parse(m.created_at) || 0}">${body}<span class="meta">${esc(meta)}</span></div>`;
+  return `<div class="msg ${side} ${esc(m.sender)}" data-id="${m.id}" data-time="${Date.parse(m.created_at) || 0}">${quote}${body}<span class="meta">${esc(meta)}</span></div>`;
 }
 
 // IDs track arrival/pagination, timestamps track the actual WhatsApp order.
@@ -52,7 +58,14 @@ async function showChat(phone) {
   try { data = await api('/api/contactos/' + encodeURIComponent(phone)); }
   catch (err) { if (request === chatOpenRequest && S.chatPhone === phone) pane.innerHTML = `<div class="empty">${esc(err.message)}</div>`; return; }
   if (request !== chatOpenRequest || S.chatPhone !== phone) return;
+  // A contact event may refresh this same pane while the owner is typing.
+  const samePane = $('#chatBody', pane)?.dataset.phone === phone;
+  const previousText = samePane ? $('#chatText', pane) : null;
+  const draftText = previousText?.value || '';
+  const restoreFocus = previousText && document.activeElement === previousText;
+  const selection = restoreFocus ? [previousText.selectionStart, previousText.selectionEnd] : null;
   const c = data.contacto;
+  const manual = S.status?.modo_manual_nube === true && !c.simulated;
   const open = data.pedidos.find((o) => ['borrador', 'esperando_pago', 'por_aprobar'].includes(o.status)) || data.pedidos[0];
   pane.innerHTML = `
     <div class="chat-head">
@@ -65,20 +78,20 @@ async function showChat(phone) {
       <button class="btn small primary chat-laia" id="chatLaia" type="button" aria-label="Abrir a Laia">${ic('message', 14)} Laia</button>
       <button class="btn small" id="chatAudit" type="button">${ic('brain', 14)} Qué hizo la IA</button>
       <button class="btn small" id="chatArchive" type="button" title="${c.archived ? 'Devolverla a la bandeja: el chat sigue completo' : 'Guardarla fuera de la bandeja sin borrar nada'}">${ic('archive', 14)} ${c.archived ? 'Desarchivar' : 'Archivar'}</button>
-      <button class="btn small" id="chatReset" type="button">Vaciar contexto</button>
-      ${c.ai_paused
+      <button class="btn small" id="chatReset" type="button" title="Borra los mensajes y lo que la IA recuerda de este chat">Reiniciar chat</button>
+      ${manual ? '' : c.ai_paused
         ? `<button class="btn small ok" id="chatResume" type="button">${ic('bot', 14)} Devolver a la IA</button>`
         : `<button class="btn small" id="chatTake" type="button">${ic('hand', 14)} Tomar el chat</button>`}
     </div>
-    ${c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
+    ${manual ? '<div class="paused-bar">Modo manual asistido: revisa los borradores antes de enviarlos.</div>' : c.ai_paused ? '<div class="paused-bar">La IA está en pausa en este chat: respondes tú. <button class="btn small" id="chatResume2">Devolver a la IA</button></div>' : ''}
     <div class="chat-body" id="chatBody"></div>
     <button class="btn small hidden" id="chatOlder" type="button">Ver mensajes anteriores</button>
     ${data.contexto_desde ? '<button class="btn small hidden" id="chatPrevious" type="button">Ver historial previo al reinicio</button>' : ''}
     <form class="chat-input" id="chatForm">
-      ${c.ai_paused ? '<button class="btn" type="button" id="chatAssist">Pedir borrador a Laia</button>' : ''}
+      ${(manual || c.ai_paused) ? '<button class="btn" type="button" id="chatAssist">Pedir borrador a Laia</button>' : ''}
       <button class="btn small icon" type="button" id="chatAttach" aria-label="Adjuntar foto o video" title="Adjuntar foto o video">${ic('image', 17)}</button>
       <input id="chatFile" type="file" accept="image/jpeg,image/png,video/mp4" hidden>
-      <textarea id="chatText" rows="1" placeholder="${c.ai_paused ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
+      <textarea id="chatText" rows="1" placeholder="${(manual || c.ai_paused) ? 'Escribe tu mensaje' : 'Al escribir aquí pausas la IA en este chat'}"></textarea>
       <button class="btn primary btn-send" type="submit" aria-label="Enviar mensaje">${ic('send', 17)}<span>Enviar</span></button>
     </form>
     <div class="chat-drop-hint" aria-hidden="true">Suelta una foto o video para adjuntarlo</div>`;
@@ -101,11 +114,11 @@ async function showChat(phone) {
   $('#chatLaia').onclick = () => window.panelAssistant?.open();
   const reset = $('#chatReset');
   reset.onclick = () => {
-    if (!confirm('¿Vaciar el contexto de este chat? Laia empezará desde cero con el siguiente mensaje. El historial y los pedidos se conservan.')) return;
+    if (!confirm('¿Reiniciar este chat por completo? Se borran los mensajes, las notas que la IA tiene del cliente y los borradores de pedido. Los pedidos ya confirmados o enviados se conservan.')) return;
     return busy(reset, async () => {
       try {
-        await post(`/api/contactos/${encodeURIComponent(phone)}/reiniciar-contexto`, {confirmar: true});
-        toast('Contexto reiniciado. El historial sigue guardado.');
+        await post(`/api/contactos/${encodeURIComponent(phone)}/reiniciar-chat`, {confirmar: true});
+        toast('Chat reiniciado. La IA empieza desde cero.');
         if (S.chatPhone === phone) await showChat(phone);
       } catch (err) { toast(err.message, true); }
     });
@@ -122,6 +135,8 @@ async function showChat(phone) {
     } catch (err) { toast(err.message, true); }
   };
   const ta = $('#chatText');
+  ta.value = draftText;
+  if (selection) { ta.focus({preventScroll:true}); ta.setSelectionRange(...selection); }
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chatForm').requestSubmit(); } });
   $('#chatForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -129,7 +144,11 @@ async function showChat(phone) {
     if (!text) return;
     ta.value = '';
     try { await post(`/api/contactos/${encodeURIComponent(phone)}/enviar`, { text }); if (!c.ai_paused) showChat(phone); else loadChatMessages(); }
-    catch (err) { toast(err.message, true); ta.value = text; }
+    catch (err) {
+      toast(err.message, true);
+      const current = $('#chatText');
+      if (S.chatPhone === phone && $('#chatBody')?.dataset.phone === phone && current && !current.value) current.value = text;
+    }
   };
   const cutoff = data.contexto_desde || 0;
   S.chatLastId = cutoff;

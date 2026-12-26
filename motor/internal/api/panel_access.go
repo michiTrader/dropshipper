@@ -84,17 +84,32 @@ func setPanelSession(w http.ResponseWriter, r *http.Request, token string) {
 
 func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if s.TeamAccess {
+		if s.requireTeamAccess(w, r) {
+			setPanelSession(w, r, "")
+			writeJSON(w, 200, map[string]bool{"ok": true, "local": false})
+		}
+		return
+	}
 	if !samePanelOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "abre el acceso desde el panel"})
 		return
 	}
 	token := s.Settings.AdminToken()
-	local := localPanelRequest(r)
+	if !s.cloudPanelRequest(w, r) {
+		return
+	}
+	if s.CloudPanelOrigin != "" && !strongCloudToken(token) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "acceso de nube no configurado"})
+		return
+	}
+	local := s.CloudPanelOrigin == "" && localPanelRequest(r)
 	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !local && (token == "" || (!s.validPanelSession(r, token) && subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1)) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":          "escribe el token de acceso. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.",
 			"requiere_token": true, "sin_token": token == "",
+			"enlace_saas_privado": s.PrivatePilotBridgeKey != "",
 		})
 		return
 	}
@@ -103,6 +118,9 @@ func (s *Server) panelLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) panelLogout(w http.ResponseWriter, r *http.Request) {
+	if !s.cloudPanelRequest(w, r) {
+		return
+	}
 	if !samePanelOrigin(r) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "cierra la sesión desde el panel"})
 		return

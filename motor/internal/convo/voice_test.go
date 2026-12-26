@@ -38,7 +38,7 @@ func TestAmbiguousPriceAndDimensionsAskForProductInTextAndVoice(t *testing.T) {
 			}
 			r.eng.Reply(ctx, in.Phone)
 			out := lastOut(t, r.st, in.Phone)
-			if len(out) != 1 || out[0].Body != "¿Qué producto estás buscando?" || len(r.llm.seen) != 0 {
+			if len(out) != 1 || !strings.Contains(out[0].Body, "¿Qué producto estás buscando?") || len(r.llm.seen) != 0 {
 				t.Fatalf("respuesta: %+v, llamadas al modelo: %d", out, len(r.llm.seen))
 			}
 		})
@@ -65,7 +65,6 @@ func TestVoiceNoteGetsOneReplyWithoutRepeatingPresentation(t *testing.T) {
 	r.eng.Negocio.Set(settings)
 	r.eng.Debounce = time.Hour
 	phone := "sim-voice"
-	r.llm.push(text("Soy Sofía, del equipo de Vantora Store. Cuéntame 😊"))
 	for _, in := range []Inbound{
 		{Phone: phone, Text: "Hola", Simulated: true},
 		{Phone: phone, Kind: "audio", MediaPath: "sample.ogg", Simulated: true},
@@ -82,15 +81,22 @@ func TestVoiceNoteGetsOneReplyWithoutRepeatingPresentation(t *testing.T) {
 		}
 		r.eng.Reply(ctx, phone)
 	}
-	if requests := r.llm.seen; len(requests) != 4 || !strings.Contains(requests[1].Messages[len(requests[1].Messages)-1].Content, "¿Cuánto valen dos tableros?") || !strings.Contains(requests[3].Messages[len(requests[3].Messages)-1].Content, `"total_productos_cop":149900`) {
+	if requests := r.llm.seen; len(requests) != 3 || !strings.Contains(requests[0].Messages[len(requests[0].Messages)-1].Content, "¿Cuánto valen dos tableros?") || !strings.Contains(requests[2].Messages[len(requests[2].Messages)-1].Content, `"total_productos_cop":149900`) {
 		t.Fatal("la IA no recibió la pregunta de la nota de voz")
 	}
 	turns, err := r.st.Messages(ctx, phone, 0, 0)
-	if err != nil || len(turns) != 4 || turns[2].Transcript == "" {
-		t.Fatalf("la transcripción y su única respuesta debían guardarse: %v, %v", turns, err)
+	if err != nil || len(turns) < 4 || turns[2].Transcript != "¿Cuánto valen dos tableros?" {
+		t.Fatalf("la transcripción y su respuesta debían guardarse: %v, %v", turns, err)
 	}
-	body := turns[3].Body
-	if strings.Contains(body, "Sofía") || strings.Contains(body, "Hola") || !strings.Contains(body, "$149.900") || !strings.Contains(body, "envío es gratis") {
+	var bubbles []string
+	for _, turn := range turns[3:] {
+		if turn.Direction != "out" || turn.ReplyToID != turns[2].ID {
+			t.Fatalf("respuesta inesperada: %+v", turn)
+		}
+		bubbles = append(bubbles, turn.Body)
+	}
+	body := strings.Join(bubbles, " ")
+	if strings.Contains(body, "Sofía") || strings.Contains(body, "Hola") || !strings.Contains(body, "$149.900") || strings.Count(body, "envío es gratis") != 1 {
 		t.Fatalf("respuesta con saludo repetido o incompleta: %q", body)
 	}
 }

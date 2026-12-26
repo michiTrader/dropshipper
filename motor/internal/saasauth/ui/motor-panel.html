@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Dropshia · Motor</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="panel.css">
+<script src="panel.js" defer></script>
+</head>
+<body>
+<div class="layout scoped-motor">
+<aside class="sidebar">
+<div class="brand"><img class="logo" src="icon.svg" alt=""><div>Dropshia<small>Motor de pruebas</small></div></div>
+<nav aria-label="Navegación del Motor">
+<a href="#inicio" data-view="inicio" aria-current="page"><span>Inicio</span></a>
+<a href="#chats" data-view="chats"><span>Conversaciones</span></a>
+<a href="#pedidos" data-view="pedidos"><span>Pedidos</span></a>
+<a href="#productos" data-view="productos"><span>Productos</span></a>
+</nav>
+<div class="sidebar-foot"><a href="/saas/" class="btn">Mis negocios</a></div>
+</aside>
+<div class="workspace">
+<header class="appbar"><div class="preview-title"><img src="icon.svg" alt=""><div><b id="preview-business">Motor</b><small class="muted">Prueba · Solo lectura</small></div></div><span class="appbar-spacer"></span><a class="btn small" href="/saas/">Mis negocios</a><button class="btn small" type="button" id="refresh">Actualizar</button></header>
+<main id="main">
+<p id="preview-status" class="muted" role="status">Cargando instancia…</p>
+<section class="view active" id="view-inicio">
+<div class="view-head"><div><h2>Inicio</h2></div></div><div id="preview-kpis" class="kpis"></div>
+</section>
+<section class="view" id="view-chats" hidden>
+<div class="view-head"><div><h2>Conversaciones</h2></div></div>
+<div class="chat-layout"><div class="card chat-list"><div class="list" id="preview-contacts"></div></div><div class="card chat-pane"><div class="chat-head"><b id="preview-chat-name">Selecciona una conversación</b></div><div id="preview-messages" class="chat-body"></div></div></div>
+</section>
+<section class="view" id="view-pedidos" hidden>
+<div class="view-head"><div><h2>Pedidos</h2></div></div><div class="card table-wrap"><table class="table" id="preview-orders"></table></div>
+</section>
+<section class="view" id="view-productos" hidden>
+<div class="view-head"><div><h2>Productos</h2></div></div><div class="card table-wrap"><table class="table" id="preview-products"></table></div>
+</section>
+</main>
+</div>
+</div>
+</body>
+</html>

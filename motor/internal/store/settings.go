@@ -32,6 +32,22 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
+// SetSettingQuiet upserts a setting without bumping the revision. It is for
+// bookkeeping keys (such as the previous order-data policy) that other
+// processes do not need to reload.
+func (s *Store) SetSettingQuiet(ctx context.Context, key, value string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE settings SET value = ?, updated_at = ? WHERE key = ?`, value, now(), key)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings(key, value, rev, updated_at)
+		VALUES(?, ?, (SELECT COALESCE(MAX(rev),0) FROM settings), ?)`, key, value, now())
+	return err
+}
+
 // DeleteSetting removes a setting and touches the revision marker so a
 // deletion is also visible to pollers.
 func (s *Store) DeleteSetting(ctx context.Context, key string) error {

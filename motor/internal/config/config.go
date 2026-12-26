@@ -113,13 +113,45 @@ type Negocio struct {
 	// system prompt; the return rate and priority drive the carrier choice.
 	Transportadoras []Transportadora `yaml:"transportadoras" json:"transportadoras"`
 	Notificar       NotificarConf    `yaml:"notificar" json:"notificar"`
+	// Mensajes: textos editables de los mensajes automáticos al cliente.
+	Mensajes MensajesConf `yaml:"mensajes" json:"mensajes"`
+	// Pedidos: con qué se completa un pedido cuando el cliente no da un dato.
+	Pedidos PedidosConf `yaml:"pedidos" json:"pedidos"`
+}
+
+// PedidosConf tunes what the seller asks the customer for order data and
+// what the engine fills in by itself. Empty values resolve to the behaviour
+// that was hard-coded before (see ApplyDefaults), so a store that updates
+// keeps working exactly the same until its owner changes a policy.
+type PedidosConf struct {
+	// CorreoGenerico: the email written on the order when the customer does
+	// not give one. It is sent to Dropi as client_email. Empty = the seller
+	// still has to ask the customer for one.
+	CorreoGenerico string `yaml:"correo_generico" json:"correo_generico"`
+	// NombreCompleto asks for first name and surname instead of just a name.
+	NombreCompleto bool `yaml:"nombre_completo" json:"nombre_completo"`
+	// Departamento: "auto" (deduced from the city) or "siempre" (ask it).
+	Departamento string `yaml:"departamento" json:"departamento"`
+	// Barrio: "auto" (only where a barrio rule exists), "siempre" or "nunca".
+	Barrio string `yaml:"barrio" json:"barrio"`
+	// PedirCorreo asks the customer for an email even when a generic one is set.
+	PedirCorreo bool `yaml:"pedir_correo" json:"pedir_correo"`
+	// Formato: "lista" (one message, short list) or "pasos".
+	Formato string `yaml:"formato" json:"formato"`
 }
 
 // Persona describes how the seller agent presents itself.
 type Persona struct {
-	Nombre string `yaml:"nombre" json:"nombre"`
-	Rol    string `yaml:"rol" json:"rol"`
-	Tono   string `yaml:"tono" json:"tono"`
+	Nombre      string            `yaml:"nombre" json:"nombre"`
+	Rol         string            `yaml:"rol" json:"rol"`
+	Tono        string            `yaml:"tono" json:"tono"` // Legacy text retained for reference.
+	Perfil      string            `yaml:"perfil" json:"perfil"`
+	Estilo      PersonaStyle      `yaml:"estilo" json:"estilo"`
+	Situaciones PersonaSituations `yaml:"situaciones" json:"situaciones"`
+	// Instrucciones: the owner's own customer-service instructions, in their
+	// own words. They reach the model as a delimited block that stays
+	// subordinate to the system rules and can never replace them.
+	Instrucciones string `yaml:"instrucciones" json:"instrucciones"`
 }
 
 // Pagos configures how advance payments are collected.
@@ -168,6 +200,15 @@ type Conversacion struct {
 	SeguimientoActivo    bool      `yaml:"seguimiento_activo" json:"seguimiento_activo"`
 	SeguimientoMinutos   int       `yaml:"seguimiento_minutos" json:"seguimiento_minutos"`
 	SeguimientoDesde     time.Time `yaml:"-" json:"seguimiento_desde"`
+	// SeguimientoTexto: texto del recordatorio (vacío = el de siempre).
+	SeguimientoTexto string `yaml:"seguimiento_texto" json:"seguimiento_texto"`
+	// SeguimientoHoraInicio / SeguimientoHoraFin: ventana horaria de Colombia
+	// en horas (0 a 24 = cualquier hora).
+	SeguimientoHoraInicio int `yaml:"seguimiento_hora_inicio" json:"seguimiento_hora_inicio"`
+	SeguimientoHoraFin    int `yaml:"seguimiento_hora_fin" json:"seguimiento_hora_fin"`
+	// ModoManualAsistido: the owner reviews every answer before it is sent.
+	// Off by default: the AI answers real chats on its own.
+	ModoManualAsistido bool `yaml:"modo_manual_asistido" json:"modo_manual_asistido"`
 }
 
 // FinanzasConf holds the default economic assumptions.
@@ -432,6 +473,10 @@ func (n *Negocio) ApplyDefaults() {
 	if n.Persona.Rol == "" {
 		n.Persona.Rol = "asesora de ventas"
 	}
+	n.Persona.Instrucciones = NormalizeInstrucciones(n.Persona.Instrucciones)
+	n.Pedidos.Normalize()
+	normalizeSeguimiento(&n.Conversacion)
+	normalizeMensajes(&n.Mensajes)
 	if n.Pagos.Metodo == "" {
 		n.Pagos.Metodo = "manual"
 	}

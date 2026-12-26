@@ -17,6 +17,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/dropi"
 	"github.com/michiTrader/dropshipper/motor/internal/dropkiller"
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
+	"github.com/michiTrader/dropshipper/motor/internal/hunter"
 	"github.com/michiTrader/dropshipper/motor/internal/llm"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
@@ -49,7 +50,8 @@ func (s *Server) dropkillerRoutes(api *http.ServeMux) {
 }
 
 func (s *Server) dropkillerStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"conectado": s.Settings.Get().Dropkiller.Connected()})
+	niches, seasons := hunter.DiscoveryOptions(time.Now())
+	writeJSON(w, http.StatusOK, map[string]any{"conectado": s.Settings.Get().Dropkiller.Connected(), "nichos": niches, "temporadas": seasons})
 }
 
 func (s *Server) dropkillerConnect(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +87,15 @@ func (s *Server) dropkillerConnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dropkillerCallback(w http.ResponseWriter, r *http.Request) {
+	if s.TeamAccess {
+		if !s.cloudPanelRequest(w, r) {
+			return
+		}
+		if s.accountRequestStatus(r) != 204 {
+			http.Error(w, "Acceso al negocio no autorizado", 401)
+			return
+		}
+	}
 	reply := func(ok bool, msg string) { providerCallbackPage(w, ok, "Dropkiller", msg, "/#cazador") }
 	q := r.URL.Query()
 	d := &s.dropkiller
@@ -201,27 +212,79 @@ func (s *Server) dropkillerTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+type discoveryMatch struct {
+	dropkiller.Match
+	Evidence []hunter.DiscoveryEvidence `json:"coincidencias_filtro,omitempty"`
+}
+
+func withDiscoveryEvidence(products []dropkiller.Match, f hunter.DiscoveryFilter) []discoveryMatch {
+	out := make([]discoveryMatch, 0, len(products))
+	for _, product := range products {
+		evidence, ok := hunter.DiscoveryMatch(f, product.Name, product.Tags)
+		if ok {
+			out = append(out, discoveryMatch{Match: product, Evidence: evidence})
+		}
+	}
+	return out
+}
+
+func filterDiscovery(products []dropkiller.Match, f hunter.DiscoveryFilter) []dropkiller.Match {
+	if !f.Active() {
+		return products
+	}
+	return slices.DeleteFunc(products, func(product dropkiller.Match) bool {
+		_, ok := hunter.DiscoveryMatch(f, product.Name, product.Tags)
+		return !ok
+	})
+}
+
 func (s *Server) dropkillerCatalog(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Query  string `json:"busqueda"`
 		Cursor string `json:"cursor"`
+		hunter.DiscoveryFilter
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if err := readJSON(r, &input); err != nil || len(input.Query) > 480 || len(input.Cursor) > 2048 {
+	if err := readJSON(r, &input); err != nil || len(input.Query) > 480 || len(input.Cursor) > 2048 || input.DiscoveryFilter.Validate() != nil {
 		writeErr(w, errors.New("la consulta del catálogo no es válida"))
 		return
 	}
 	var page dropkiller.CatalogPage
+	reviewed := 0
 	err := s.withDropkiller(r, func(ctx context.Context, client *dropi.MCPClient) error {
 		var err error
-		page, err = dropkiller.SearchCatalog(ctx, client, strings.TrimSpace(input.Query), input.Cursor)
-		return err
+		term, cursor := strings.TrimSpace(input.Query), input.Cursor
+		for i := 0; i < 3; i++ {
+			page, err = dropkiller.SearchCatalog(ctx, client, term, cursor)
+			if err != nil {
+				return err
+			}
+			reviewed += len(page.Products)
+			if !input.DiscoveryFilter.Active() {
+				break
+			}
+			page.Products = filterDiscovery(page.Products, input.DiscoveryFilter)
+			if len(page.Products) > 0 || page.NextCursor == "" || page.NextCursor == cursor {
+				break
+			}
+			term, cursor = page.Term, page.NextCursor
+		}
+		return nil
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	if !input.DiscoveryFilter.Active() {
+		writeJSON(w, http.StatusOK, page)
+		return
+	}
+	// The provider total is for the original query, not for local filters.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"productos": withDiscoveryEvidence(page.Products, input.DiscoveryFilter),
+		"termino":   page.Term, "cursor_siguiente": page.NextCursor,
+		"filtros_aplicados": input.DiscoveryFilter, "revisados": reviewed,
+	})
 }
 
 func (s *Server) dropkillerSearch(w http.ResponseWriter, r *http.Request) {
@@ -229,20 +292,25 @@ func (s *Server) dropkillerSearch(w http.ResponseWriter, r *http.Request) {
 		Query   string `json:"busqueda"`
 		Catalog bool   `json:"catalogo"`
 		Page    int    `json:"pagina"`
+		hunter.DiscoveryFilter
 	}
-	if err := readJSON(r, &input); err != nil || len(input.Query) > 300 || input.Page < 0 || input.Page > 1000 {
+	if err := readJSON(r, &input); err != nil || len(input.Query) > 300 || input.Page < 0 || input.Page > 1000 || input.DiscoveryFilter.Validate() != nil {
 		writeErr(w, errors.New("escribe un nombre de producto de hasta 300 caracteres"))
 		return
 	}
-	products, _, err := s.findDropkiller(r, strings.TrimSpace(input.Query), false, input.Catalog, input.Page)
+	products, _, err := s.findDropkiller(r, strings.TrimSpace(input.Query), false, input.Catalog, input.Page, input.DiscoveryFilter)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if input.DiscoveryFilter.Active() {
+		writeJSON(w, http.StatusOK, withDiscoveryEvidence(products, input.DiscoveryFilter))
 		return
 	}
 	writeJSON(w, http.StatusOK, products)
 }
 
-func (s *Server) findDropkiller(r *http.Request, query string, proposals, catalog bool, page int) (products []dropkiller.Match, partial bool, err error) {
+func (s *Server) findDropkiller(r *http.Request, query string, proposals, catalog bool, page int, filter hunter.DiscoveryFilter) (products []dropkiller.Match, partial bool, err error) {
 	err = s.withDropkiller(r, func(ctx context.Context, client *dropi.MCPClient) error {
 		var searchErr error
 		switch {
@@ -253,6 +321,9 @@ func (s *Server) findDropkiller(r *http.Request, query string, proposals, catalo
 			products, searchErr = dropkiller.Browse(ctx, client, query, page)
 		default:
 			products, searchErr = dropkiller.Search(ctx, client, query, proposals)
+		}
+		if searchErr == nil {
+			products = filterDiscovery(products, filter)
 		}
 		if searchErr == nil && len(products) > 0 {
 			if proposals {
@@ -312,15 +383,16 @@ func (s *Server) dropkillerProposals(w http.ResponseWriter, r *http.Request) {
 		Query   string `json:"busqueda"`
 		Catalog bool   `json:"catalogo"`
 		Page    int    `json:"pagina"`
+		hunter.DiscoveryFilter
 	}
 	if r.ContentLength != 0 {
-		if err := readJSON(r, &input); err != nil || len(input.Query) > 300 || input.Page < 0 || input.Page > 1000 {
+		if err := readJSON(r, &input); err != nil || len(input.Query) > 300 || input.Page < 0 || input.Page > 1000 || input.DiscoveryFilter.Validate() != nil {
 			writeErr(w, errors.New("escribe un nombre de producto de hasta 300 caracteres"))
 			return
 		}
 	}
 	query := strings.TrimSpace(input.Query)
-	products, partial, err := s.findDropkiller(r, query, true, input.Catalog, 0)
+	products, partial, err := s.findDropkiller(r, query, true, input.Catalog, 0, input.DiscoveryFilter)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -341,12 +413,12 @@ func (s *Server) dropkillerProposals(w http.ResponseWriter, r *http.Request) {
 		products = []dropkiller.Match{}
 	}
 	out := struct {
-		Products []dropkiller.Match `json:"productos"`
-		Limit    int                `json:"limite"`
-		MinSales int                `json:"min_ventas_7d"`
-		Partial  bool               `json:"resultados_parciales,omitempty"`
-		Analysis string             `json:"analisis,omitempty"`
-		Notice   string             `json:"aviso,omitempty"`
+		Products any    `json:"productos"`
+		Limit    int    `json:"limite"`
+		MinSales int    `json:"min_ventas_7d"`
+		Partial  bool   `json:"resultados_parciales,omitempty"`
+		Analysis string `json:"analisis,omitempty"`
+		Notice   string `json:"aviso,omitempty"`
 	}{Products: products, Limit: dropkiller.ProposalLimit, MinSales: minSales, Partial: partial}
 	var verified []store.Candidate
 	for i := range products {
@@ -372,6 +444,9 @@ func (s *Server) dropkillerProposals(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		out.Notice = "Selecciona un proveedor en Conexiones → IA para agregar un análisis a las propuestas."
+	}
+	if input.DiscoveryFilter.Active() {
+		out.Products = withDiscoveryEvidence(products, input.DiscoveryFilter)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

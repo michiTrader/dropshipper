@@ -47,6 +47,13 @@ func (s *Server) makeChatDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if !c.AIPaused && s.Engine.Manual() && !c.Simulated {
+		if err = s.Engine.SetPaused(ctx, phone, true); err != nil {
+			writeErr(w, err)
+			return
+		}
+		c.AIPaused = true
+	}
 	if !c.AIPaused {
 		writeJSON(w, 409, map[string]string{"error": "toma el chat para usar el modo manual asistido"})
 		return

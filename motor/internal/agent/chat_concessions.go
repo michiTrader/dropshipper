@@ -89,7 +89,7 @@ func (s *Seller) priceConcession(ctx context.Context, phone string, history []st
 		return ""
 	}
 	if p.SKU == "" {
-		return "Con gusto te ayudo con el precio. ¿Qué producto te interesa?"
+		return s.neg().Mensajes.PrecioSinProductoTexto()
 	}
 	units := concessionQuantity(history, p, products)
 	d, err := s.Sales.GrantConcession(ctx, phone, p.SKU, units)

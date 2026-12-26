@@ -83,8 +83,9 @@ func TestPriceAndStockAreSeparateMessages(t *testing.T) {
 	}
 	r.eng.Reply(t.Context(), phone)
 	got := lastOut(t, r.st, phone)
-	if len(got) != 2 || !strings.Contains(got[0].Body, "$242.700") ||
-		!strings.Contains(got[0].Body, "$80.900") || !strings.HasPrefix(got[1].Body, "El stock") {
+	if len(got) != 3 || !strings.Contains(got[0].Body, "$242.700") ||
+		!strings.Contains(got[0].Body, "$80.900") || !strings.HasPrefix(got[1].Body, "El stock") ||
+		!strings.Contains(got[2].Body, "pago contraentrega") {
 		t.Fatalf("respuesta: %+v", got)
 	}
 }

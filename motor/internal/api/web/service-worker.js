@@ -5,7 +5,7 @@
 //   (así no se interrumpe una tarea ni se pierden borradores).
 'use strict';
 
-const VERSION = 'v3';
+const VERSION = 'v13';
 const SHELL_CACHE = 'dropshipper-shell-' + VERSION;
 const SHELL = [
   '/', '/offline.html', '/manifest.webmanifest',
@@ -29,7 +29,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k.startsWith('dropshipper-') && k !== SHELL_CACHE).map((k) => caches.delete(k)));
+    await Promise.all(keys.filter((k) => k.startsWith('dropshipper-shell-') && k !== SHELL_CACHE).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -46,33 +46,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || isPrivate(url)) return; // red directa, sin copia
 
-  // Navegación: la red manda; sin red, el armazón guardado (la app es de una sola página).
-  if (request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        return await fetch(request);
-      } catch (_) {
-        const cache = await caches.open(SHELL_CACHE);
-        // '/' se guarda directo (/index.html es una redirección y el navegador no la sirve en navegación).
-        if (url.pathname === '/' || url.pathname === '/index.html') {
-          return (await cache.match('/')) || (await cache.match('/offline.html'));
-        }
-        return (await cache.match('/offline.html')) || Response.error();
-      }
-    })());
-    return;
-  }
-
-  // Armazón: copia guardada al instante y se refresca en segundo plano.
-  if (SHELL_SET.has(url.pathname)) {
-    event.respondWith((async () => {
-      const cache = await caches.open(SHELL_CACHE);
-      const hit = await cache.match(url.pathname);
-      const net = fetch(request).then((res) => {
-        if (res.ok && !res.headers.get('set-cookie')) cache.put(url.pathname, res.clone());
-        return res;
-      }).catch(() => null);
-      return hit || (await net) || Response.error();
-    })());
-  }
+  // The shell is installed as one set. Never replace individual cached
+  // scripts while an older application is running. Auth/data/SaaS stay live.
+  if (url.search || (request.mode === 'navigate' && url.pathname !== '/' && url.pathname !== '/index.html')) return;
+  const path = url.pathname === '/index.html' ? '/' : url.pathname;
+  if (!SHELL_SET.has(path)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    const hit = await cache.match(path);
+    if (hit) return hit;
+    try { return await fetch(request); }
+    catch (_) { return request.mode === 'navigate' ? (await cache.match('/offline.html')) || Response.error() : Response.error(); }
+  })());
 });

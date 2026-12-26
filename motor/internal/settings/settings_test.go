@@ -421,3 +421,29 @@ func TestWebhookBasePrefersTunnelThenPublicThenOrigin(t *testing.T) {
 		t.Fatalf("tunel: %+v %+v", v.General, v.WhatsApp)
 	}
 }
+
+func TestPersonalityPersistenceIsolationAndValidation(t *testing.T) {
+	ctx := context.Background()
+	manager, st := open(t)
+	other, _ := open(t)
+	person := config.Persona{Nombre: "Valeria", Perfil: "tecnico", Estilo: config.PersonaStyle{Trato: "usted"}, Situaciones: config.PersonaSituations{Cancela: "directa"}}
+	if err := manager.Update(ctx, func(s *Settings) error { s.Negocio.Persona = person; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, st, func() Settings { return Seed(newCfg()) })
+	if err != nil || restored.Get().Negocio.Persona.Perfil != "tecnico" || restored.Get().Negocio.Persona.Estilo.Trato != "usted" {
+		t.Fatalf("personality not restored: %v", err)
+	}
+	if other.Get().Negocio.Persona.Perfil == person.Perfil {
+		t.Fatal("personality leaked across businesses")
+	}
+	if err := manager.Update(ctx, func(s *Settings) error {
+		s.Negocio.Persona.Situaciones.Cancela = "impedir"
+		return nil
+	}); err == nil {
+		t.Fatal("unsupported cancellation behavior was accepted")
+	}
+	if manager.Get().Negocio.Persona.Situaciones.Cancela != "directa" {
+		t.Fatal("failed update modified current settings")
+	}
+}

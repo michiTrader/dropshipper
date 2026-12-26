@@ -20,6 +20,19 @@ func TestExtractText(t *testing.T) {
 	}
 }
 
+func TestExtractQuotedReply(t *testing.T) {
+	c, ok := extract(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("aqui"),
+		ContextInfo: &waE2E.ContextInfo{
+			StanzaID:      proto.String("wamid.SUMMARY"),
+			QuotedMessage: &waE2E.Message{Conversation: proto.String("Resumen de tu pedido. Medellín, Antioquia")},
+		},
+	}})
+	if !ok || c.Kind != "text" || c.Text != "aqui" || c.QuotedID != "wamid.SUMMARY" || !strings.Contains(c.QuotedText, "Medellín") {
+		t.Fatalf("cita: %+v (ok=%v)", c, ok)
+	}
+}
+
 func TestExtractAd(t *testing.T) {
 	c, ok := extract(&waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 		Text: proto.String("info"),

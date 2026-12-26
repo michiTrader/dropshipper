@@ -65,6 +65,9 @@ type Message struct {
 	WAID       string
 	At         time.Time
 	ReviewOnly bool
+	// QuotedID/QuotedText describe the message this one replied to.
+	QuotedID   string
+	QuotedText string
 }
 
 // Info is the connection status for the panel.
@@ -602,7 +605,8 @@ func (m *Manager) handle(ctx context.Context, evt *events.Message) {
 	}
 
 	msg := Message{Phone: phone, Name: info.PushName, Kind: c.Kind, Text: c.Text, WAID: info.ID, At: info.Timestamp,
-		ReviewOnly: !info.Timestamp.IsZero() && time.Since(info.Timestamp) > maxAge}
+		ReviewOnly: !info.Timestamp.IsZero() && time.Since(info.Timestamp) > maxAge,
+		QuotedID:   c.QuotedID, QuotedText: c.QuotedText}
 	if c.Media != nil && c.Size <= maxMediaBytes && (c.Kind == "image" || c.Kind == "document" || c.Kind == "audio") {
 		if name, err := m.saveMedia(ctx, cli, c, info.ID); err != nil {
 			m.log.Printf("WhatsApp Web: descargar archivo de %s: %v", phone, err)

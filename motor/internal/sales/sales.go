@@ -54,9 +54,16 @@ type Service struct {
 	Now      func() time.Time
 	// AfterAutoApproval can hand an automatically approved order off to dispatch.
 	AfterAutoApproval func(context.Context, store.Order) store.Order
+	ManualOnly        bool // startup guard; no automatic real dispatch in the private pilot
 
 	mu         sync.Mutex // serialises state changes (webhook vs. owner vs. agent)
 	dispatchMu sync.Mutex // serialises creating a Dropi order with cancellation
+}
+
+// Manual reports whether real orders must wait for the owner. The startup
+// guard always wins; otherwise the owner chooses the mode in Ajustes.
+func (s *Service) Manual() bool {
+	return s.ManualOnly || s.neg().Conversacion.ModoManualAsistido
 }
 
 // LockDispatch prevents a cancellation from racing the Dropi handoff.
@@ -227,9 +234,6 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			o.CustomerPhone = norm
 		}
 	}
-	if v := strings.TrimSpace(in.Name); v != "" && len(strings.Fields(v)) < 2 {
-		warnings = append(warnings, "el nombre tiene una sola palabra; pide nombre y apellido para la guía de envío")
-	}
 	set(&o.Department, in.Department)
 	set(&o.City, in.City)
 	set(&o.Neighborhood, in.Neighborhood)
@@ -243,11 +247,33 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			o.CustomerPhone = norm
 		}
 	}
-	if strings.TrimSpace(in.City) != "" {
-		if _, ok := geo.Find(o.Department, in.City); !ok {
-			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", strings.TrimSpace(in.City)))
+	pol := s.neg().Pedidos
+	if pol.NombreCompleto {
+		if v := strings.TrimSpace(in.Name); v != "" && len(strings.Fields(v)) < 2 {
+			warnings = append(warnings, "el nombre tiene una sola palabra; el negocio pide nombre y apellido para la guía de envío")
 		}
 	}
+	// The customer is normally only asked for the city: the department comes
+	// from DIVIPOLA and both names are stored the official way, so the zone
+	// rule and Dropi always match. A shared name ("La Unión") needs the
+	// department, and the policy can ask for it always instead of deducing it.
+	if city := strings.TrimSpace(o.City); city != "" {
+		tieneDepto := strings.TrimSpace(o.Department) != ""
+		switch m, ok := geo.Find(o.Department, city); {
+		case !ok:
+			warnings = append(warnings, fmt.Sprintf("no reconozco la ciudad o municipio %q; confirma con el cliente cómo se escribe (y su departamento)", city))
+		case tieneDepto:
+			o.Department, o.City = m.Department, m.Name
+		case pol.PideDepartamento():
+			// The policy asks for the department: keep it empty so the
+			// missing-data list requests it.
+		case geo.Ambiguous(city):
+			warnings = append(warnings, fmt.Sprintf("hay varios municipios llamados %q en Colombia; pregunta al cliente de qué departamento es", city))
+		default:
+			o.Department, o.City = m.Department, m.Name
+		}
+	}
+	s.applyGenericEmail(&o)
 	if o.Address != "" && !looksLikeAddress(o.Address) {
 		warnings = append(warnings, "la dirección no tiene un número claro; pide la dirección exacta (ej: Calle 10 # 20-30) para evitar una devolución")
 	}
@@ -271,7 +297,7 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 			return DraftResult{}, err
 		}
 	}
-	missing := Missing(o)
+	missing := s.missingFor(o)
 	res := DraftResult{
 		OrderID: o.ID, Status: o.Status, Missing: missing, Warnings: warnings,
 		Offer: o.OfferLabel, Total: o.Total, Zone: zone,
@@ -279,12 +305,12 @@ func (s *Service) UpsertDraft(ctx context.Context, phone string, in DraftInput) 
 	}
 	switch {
 	case len(missing) > 0:
-		res.Instruction = "Pide al cliente SOLO lo que falta, de forma gradual, después de su aceptación de compra. No exijas su domicilio: puede escoger dónde recibir el pedido. Si expresa desconfianza, no insistas. Faltan: " + strings.Join(missing, ", ") + "."
+		res.Instruction = s.neg().Pedidos.AskInstruction(missing)
 	case len(warnings) > 0:
 		res.Instruction = "Aclara con el cliente las advertencias antes de confirmar."
 	default:
 		res.Summary = s.Summary(o)
-		res.Instruction = "Envía al cliente el resumen_para_confirmar TAL CUAL (puedes agregar una frase corta antes) y pregúntale si todo está correcto. Solo cuando responda que sí, llama confirmar_pedido."
+		res.Instruction = "Envía al cliente el resumen_para_confirmar TAL CUAL (puedes agregar una frase corta antes) y pregúntale si todo está correcto. Nunca redactes tu propio resumen. Cuando responda que sí, llama confirmar_pedido en esa misma respuesta."
 	}
 	if o.Status == store.OrderDraft {
 		_ = s.Store.SetStage(ctx, phone, "datos")
@@ -475,12 +501,15 @@ func (s *Service) SetCarrier(ctx context.Context, orderID int64, carrierID, by s
 	return o, err
 }
 
-var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$`)
-
 // ValidEmail is a pragmatic syntax check (the customer types it in a chat).
-func ValidEmail(v string) bool { return emailRe.MatchString(strings.TrimSpace(v)) }
+func ValidEmail(v string) bool { return config.ValidEmail(v) }
 
 // Missing lists the required fields still empty.
+//
+// The customer is only asked for name, city and address: the phone comes from
+// WhatsApp, the department is deduced from the city (DIVIPOLA) and the email
+// falls back to the store's generic one. What still shows up here is what the
+// seller really has to ask for.
 func Missing(o store.Order) []string {
 	var m []string
 	add := func(cond bool, name string) {
@@ -489,14 +518,75 @@ func Missing(o store.Order) []string {
 		}
 	}
 	add(o.OfferID == "", "oferta (cuántos frascos)")
-	add(o.CustomerName == "", "nombre completo")
+	add(o.CustomerName == "", "nombre")
 	add(strings.TrimSpace(o.Email) == "", "correo electrónico")
 	add(o.CustomerPhone == "", "celular")
 	add(o.Department == "", "departamento")
 	add(o.City == "", "ciudad o municipio")
-	add(o.Neighborhood == "", "barrio")
 	add(o.Address == "", "dirección")
 	return m
+}
+
+// missingFor applies the order-data policy on top of the base requirements:
+// the name label and the neighbourhood (only where the policy or a barrio
+// rule of that city asks for it).
+func (s *Service) missingFor(o store.Order) []string {
+	p := s.neg().Pedidos
+	m := Missing(o)
+	if p.NombreCompleto {
+		for i, v := range m {
+			if v == "nombre" {
+				m[i] = "nombre completo"
+			}
+		}
+	}
+	if o.Neighborhood == "" {
+		switch p.Barrio {
+		case config.PedidoBarrioSiempre:
+			m = append(m, "barrio")
+		case config.PedidoBarrioNunca:
+		default:
+			if s.Zones != nil && s.Zones.NeedsNeighborhood(o.City) {
+				m = append(m, "barrio")
+			}
+		}
+	}
+	// The department comes from the city: asking for it before the city only
+	// confuses the customer (unless the policy always asks for it).
+	if p.Departamento != config.PedidoDepartamentoSiempre {
+		hasCity := false
+		for _, v := range m {
+			if v == "ciudad o municipio" {
+				hasCity = true
+				break
+			}
+		}
+		if hasCity {
+			out := make([]string, 0, len(m))
+			for _, v := range m {
+				if v != "departamento" {
+					out = append(out, v)
+				}
+			}
+			m = out
+		}
+	}
+	return m
+}
+
+// MissingFields is Missing with the store's order-data policy applied.
+func (s *Service) MissingFields(o store.Order) []string { return s.missingFor(o) }
+
+// applyGenericEmail fills the store's generic email when the customer did not
+// give one and the policy does not ask for it, so the order always carries a
+// client_email for Dropi.
+func (s *Service) applyGenericEmail(o *store.Order) {
+	if strings.TrimSpace(o.Email) != "" || s.neg().Pedidos.PedirCorreo {
+		return
+	}
+	if g := strings.TrimSpace(s.neg().Pedidos.CorreoGenerico); g != "" {
+		o.Email = g
+	}
 }
 
 // Summary is the exact text the customer must confirm.
@@ -507,12 +597,18 @@ func (s *Service) Summary(o store.Order) string {
 	fmt.Fprintf(&b, "• Total: $%s (envío gratis)\n", catalog.FormatCOP(o.Total))
 	fmt.Fprintf(&b, "• Nombre: %s\n", o.CustomerName)
 	fmt.Fprintf(&b, "• Celular: %s\n", o.CustomerPhone)
-	fmt.Fprintf(&b, "• Correo: %s\n", o.Email)
+	// The generic email is internal: the customer only sees the one he gave.
+	if e := strings.TrimSpace(o.Email); e != "" && !strings.EqualFold(e, strings.TrimSpace(s.neg().Pedidos.CorreoGenerico)) {
+		fmt.Fprintf(&b, "• Correo: %s\n", e)
+	}
 	addr := o.Address
 	if o.AddressRefs != "" {
 		addr += " (" + o.AddressRefs + ")"
 	}
-	fmt.Fprintf(&b, "• Dirección: %s, barrio %s, %s, %s\n", addr, o.Neighborhood, o.City, o.Department)
+	if o.Neighborhood != "" {
+		addr += ", barrio " + o.Neighborhood
+	}
+	fmt.Fprintf(&b, "• Dirección: %s, %s, %s\n", addr, o.City, o.Department)
 	switch o.PaymentPolicy {
 	case rules.PayCOD:
 		fmt.Fprintf(&b, "• Pago: contraentrega, pagas $%s al recibir", catalog.FormatCOP(o.CODAmount))
@@ -566,7 +662,8 @@ func (s *Service) ConfirmOrder(ctx context.Context, phone string, id int64) (Con
 		s.mu.Unlock()
 		return ConfirmResult{}, fmt.Errorf("no hay un pedido abierto para confirmar; primero registra los datos con guardar_datos_pedido")
 	}
-	if missing := Missing(o); len(missing) > 0 {
+	s.applyGenericEmail(&o)
+	if missing := s.missingFor(o); len(missing) > 0 {
 		s.mu.Unlock()
 		return ConfirmResult{}, fmt.Errorf("%w: faltan %s", ErrNotReady, strings.Join(missing, ", "))
 	}
@@ -725,7 +822,7 @@ func (s *Service) ConfirmPayment(ctx context.Context, orderID int64, by string) 
 	_ = s.Store.ResolvePhoneAlerts(ctx, o.Phone, store.AlertPaymentProof)
 	s.Store.Audit(ctx, o.Phone, by, "pago_confirmado", fmt.Sprintf("pedido %d anticipo %d", o.ID, o.AdvanceAmount))
 	_ = s.Store.SetStage(ctx, o.Phone, "cerrado")
-	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("Recibimos tu pago de $%s. Te avisamos por aquí cuando el pedido salga con la guía.", catalog.FormatCOP(o.AdvanceAmount)))
+	s.notifyCustomer(ctx, o.Phone, s.neg().Mensajes.PagoRecibidoTexto(catalog.FormatCOP(o.AdvanceAmount)))
 	if o.Status == store.OrderPendingApprove {
 		o = s.onReadyForApproval(ctx, o)
 	}
@@ -777,7 +874,7 @@ func (s *Service) onReadyForApproval(ctx context.Context, o store.Order) store.O
 }
 
 func (s *Service) canAutoApprove(o store.Order, a config.Autonomia) (bool, string) {
-	if !a.AutoAprobarPedidos {
+	if s.Manual() || !a.AutoAprobarPedidos {
 		return false, ""
 	}
 	if p, ok := s.Catalog.Get(o.ProductSKU); !ok || !p.CostConfirmed {
@@ -803,10 +900,60 @@ func (s *Service) autoApprove(ctx context.Context, id int64) (store.Order, error
 	return o, err
 }
 
+// AutoApprovalPreview explains whether an order like this one would be
+// approved automatically, and why not when it would not.
+type AutoApprovalPreview struct {
+	Aprobaria       bool   `json:"aprobaria"`
+	Motivo          string `json:"motivo"`
+	EsperaMinutos   int    `json:"espera_minutos"`
+	ModoManual      bool   `json:"modo_manual"`
+	AutoActivo      bool   `json:"auto_aprobar_activo"`
+	Total           int64  `json:"total"`
+	Riesgo          string `json:"riesgo"`
+	PoliticaPago    string `json:"politica_pago"`
+	Anticipo        int64  `json:"anticipo"`
+	Contraentrega   int64  `json:"contraentrega"`
+	CostoConfirmado bool   `json:"costo_confirmado"`
+}
+
+// PreviewAutoApproval runs the same checks the engine uses before approving an
+// order on its own, without touching it or waiting.
+func (s *Service) PreviewAutoApproval(o store.Order) AutoApprovalPreview {
+	a := s.neg().Autonomia
+	var costOk bool
+	if p, ok := s.Catalog.Get(o.ProductSKU); ok {
+		costOk = p.CostConfirmed
+	}
+	out := AutoApprovalPreview{
+		EsperaMinutos: a.AutoEsperaMinutos, ModoManual: s.Manual(), AutoActivo: a.AutoAprobarPedidos,
+		Total: o.Total, Riesgo: o.Risk, PoliticaPago: o.PaymentPolicy,
+		Anticipo: o.AdvanceAmount, Contraentrega: o.CODAmount, CostoConfirmado: costOk,
+	}
+	if out.ModoManual {
+		out.Motivo = "El modo manual asistido (o el servidor) exige tu aprobación."
+		return out
+	}
+	if !a.AutoAprobarPedidos {
+		out.Motivo = "La aprobación automática está apagada."
+		return out
+	}
+	if ok, why := s.canAutoApprove(o, a); !ok {
+		out.Motivo = "No cumple las reglas: " + why + "."
+		return out
+	}
+	out.Aprobaria = true
+	if out.EsperaMinutos > 0 {
+		out.Motivo = fmt.Sprintf("Se aprobaría sola a los %d minutos si el cliente no cancela antes.", out.EsperaMinutos)
+	} else {
+		out.Motivo = "Se aprobaría sola de inmediato."
+	}
+	return out
+}
+
 // ProcessAutoApprovals resumes eligible orders from the database after a restart.
 func (s *Service) ProcessAutoApprovals(ctx context.Context) {
 	a := s.neg().Autonomia
-	if !a.AutoAprobarPedidos {
+	if s.Manual() || !a.AutoAprobarPedidos {
 		return
 	}
 	orders, err := s.Store.DueAutoApprovals(ctx, s.now().Add(-time.Duration(a.AutoEsperaMinutos)*time.Minute))
@@ -852,7 +999,7 @@ func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.
 			}
 		}
 	}
-	if missing := Missing(o); len(missing) > 0 {
+	if missing := s.missingFor(o); len(missing) > 0 {
 		s.mu.Unlock()
 		return o, fmt.Errorf("faltan datos: %s", strings.Join(missing, ", "))
 	}
@@ -871,9 +1018,9 @@ func (s *Service) Approve(ctx context.Context, orderID int64, by string) (store.
 	s.Store.Audit(ctx, o.Phone, by, "pedido_aprobado", fmt.Sprintf("pedido %d", o.ID))
 	name := ""
 	if f := strings.Fields(o.CustomerName); len(f) > 0 {
-		name = " " + f[0]
+		name = f[0]
 	}
-	s.notifyCustomer(ctx, o.Phone, fmt.Sprintf("¡Hola%s! ✅ Tu pedido de %s quedó confirmado y ya está en preparación. Te enviamos la guía por aquí apenas salga 📦", name, o.ProductName))
+	s.notifyCustomer(ctx, o.Phone, s.neg().Mensajes.PedidoConfirmadoTexto(name, o.ProductName))
 	return o, nil
 }
 

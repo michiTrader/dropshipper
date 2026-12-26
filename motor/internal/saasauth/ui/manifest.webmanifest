@@ -1,0 +1,15 @@
+{
+  "name": "Dropshia",
+  "short_name": "Dropshia",
+  "start_url": "/saas/",
+  "scope": "/saas/",
+  "display": "standalone",
+  "id": "/saas/",
+  "lang": "es-CO",
+  "background_color": "#f4f3ef",
+  "theme_color": "#f4f3ef",
+  "icons": [
+    {"src": "/saas/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/saas/icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

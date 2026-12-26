@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/michiTrader/dropshipper/motor/internal/hub"
 	"github.com/michiTrader/dropshipper/motor/internal/llm"
 	"github.com/michiTrader/dropshipper/motor/internal/payments"
+	"github.com/michiTrader/dropshipper/motor/internal/sales"
 	"github.com/michiTrader/dropshipper/motor/internal/settings"
 	"github.com/michiTrader/dropshipper/motor/internal/store"
 	"github.com/michiTrader/dropshipper/motor/internal/whatsapp"
@@ -28,6 +31,8 @@ func newWompi(c config.WompiConfig) *payments.Wompi {
 func (s *Server) settingsRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/ajustes", s.getSettings)
 	api.HandleFunc("PUT /api/ajustes/negocio", s.putNegocio)
+	api.HandleFunc("POST /api/ajustes/pedidos/vista-previa", s.previewPedidos)
+	api.HandleFunc("POST /api/ajustes/pedidos/deshacer", s.undoPedidos)
 	api.HandleFunc("PUT /api/ajustes/general", s.putGeneral)
 	api.HandleFunc("PUT /api/ajustes/whatsapp", s.putWhatsApp)
 	api.HandleFunc("DELETE /api/ajustes/whatsapp", s.delWhatsApp)
@@ -91,7 +96,17 @@ func origin(r *http.Request) string {
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.Settings.Get().PublicWith(s.Hub.Tunnel.URL(), origin(r)))
+	st := s.Settings.Get()
+	if s.CloudPanelOrigin != "" {
+		// Keep the old local settings on disk, but show the actual cloud URL.
+		st.General.PublicURL = s.CloudPanelOrigin
+		st.Ngrok = settings.Ngrok{}
+		v := st.Public(s.CloudPanelOrigin)
+		v.General.WebhookSource = "nube"
+		writeJSON(w, 200, v)
+		return
+	}
+	writeJSON(w, 200, st.PublicWith(s.Hub.Tunnel.URL(), origin(r)))
 }
 
 // keep returns old when the browser sent an empty secret (= "do not change").
@@ -111,21 +126,131 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, fn func(*setting
 }
 
 func (s *Server) putNegocio(w http.ResponseWriter, r *http.Request) {
+	var before, after config.Negocio
 	ok := s.update(w, r, func(st *settings.Settings) error {
 		n := st.Negocio // start from the saved values: missing fields keep their value
+		before = st.Negocio
 		if err := readJSON(r, &n); err != nil {
 			return errors.New("los datos enviados no son válidos")
+		}
+		forced := s.Engine != nil && s.Engine.ManualOnly
+		if forced && !n.Conversacion.ModoManualAsistido {
+			return errors.New("Este Motor está en modo manual asistido por configuración del servidor; el modo se cambia desde el servidor.")
+		}
+		if (forced || n.Conversacion.ModoManualAsistido) && (n.Autonomia.AutoAprobarPedidos || n.Conversacion.SeguimientoActivo) {
+			return errors.New("En modo manual asistido no se puede activar la aprobación automática ni el seguimiento. Desactívalos o elige respuestas automáticas.")
+		}
+		if c := strings.TrimSpace(n.Pedidos.CorreoGenerico); c != "" && !sales.ValidEmail(c) {
+			return errors.New("El correo genérico de los pedidos no parece válido (ejemplo: pedidos@mitienda.com)")
+		}
+		n.Pedidos.CorreoGenerico = strings.TrimSpace(n.Pedidos.CorreoGenerico)
+		if err := n.Mensajes.Validate(); err != nil {
+			return err
 		}
 		n.Conversacion.SeguimientoDesde = st.Negocio.Conversacion.SeguimientoDesde
 		if n.Conversacion.SeguimientoActivo && (!st.Negocio.Conversacion.SeguimientoActivo || n.Conversacion.SeguimientoDesde.IsZero()) {
 			n.Conversacion.SeguimientoDesde = time.Now().UTC()
 		}
 		st.Negocio = n
+		after = n
 		return nil
 	})
 	if ok {
-		writeJSON(w, 200, map[string]any{"ok": true})
+		resumed := 0
+		if s.Engine != nil && before.Conversacion.ModoManualAsistido && !after.Conversacion.ModoManualAsistido {
+			resumed = s.Engine.ResumeRealChats(r.Context())
+		}
+		if before.Pedidos != after.Pedidos {
+			s.rememberPedidos(r.Context(), before.Pedidos, after.Pedidos)
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "chats_devueltos": resumed})
 	}
+}
+
+// pedidosAnteriorKey keeps the order-data policy that was in force before the
+// last change, so the panel can undo it.
+const pedidosAnteriorKey = "pedidos_anterior"
+
+// rememberPedidos stores the policy that was replaced and records the change
+// in the audit trail with plain words.
+func (s *Server) rememberPedidos(ctx context.Context, previous, next config.PedidosConf) {
+	if raw, err := json.Marshal(previous); err == nil {
+		_ = s.Store.SetSettingQuiet(ctx, pedidosAnteriorKey, string(raw))
+	}
+	s.Store.Audit(ctx, "", "dueno", "politica_pedidos", pedidosSummary(previous)+" → "+pedidosSummary(next))
+}
+
+// pedidosSummary describes a policy in one audit-friendly line.
+func pedidosSummary(p config.PedidosConf) string {
+	nombre := "solo nombre"
+	if p.NombreCompleto {
+		nombre = "nombre y apellido"
+	}
+	correo := "genérico " + p.CorreoGenerico
+	if p.PideCorreo() {
+		correo = "se pide al cliente"
+	}
+	return fmt.Sprintf("%s; departamento %s; barrio %s; correo %s; formato %s", nombre, p.Departamento, p.Barrio, correo, p.Formato)
+}
+
+func (s *Server) pedidosAnterior(ctx context.Context) (config.PedidosConf, error) {
+	var p config.PedidosConf
+	raw, err := s.Store.GetSetting(ctx, pedidosAnteriorKey)
+	if err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return p, err
+	}
+	p.Normalize()
+	return p, nil
+}
+
+// previewPedidos shows the policy the panel is editing, without saving it.
+func (s *Server) previewPedidos(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Pedidos *config.PedidosConf `json:"pedidos"`
+	}
+	if err := readJSON(r, &in); err != nil || in.Pedidos == nil {
+		writeErr(w, errors.New("envía la política de datos a probar"))
+		return
+	}
+	p := *in.Pedidos
+	p.Normalize()
+	prev := p.Preview()
+	out := map[string]any{"mensaje": prev.Mensaje, "completa": prev.Completa, "aviso": prev.Aviso}
+	if before, err := s.pedidosAnterior(r.Context()); err == nil {
+		out["anterior"] = before
+	}
+	writeJSON(w, 200, out)
+}
+
+// undoPedidos restores the order-data policy in force before the last change.
+// The replaced policy is kept, so pressing again toggles back.
+func (s *Server) undoPedidos(w http.ResponseWriter, r *http.Request) {
+	prev, err := s.pedidosAnterior(r.Context())
+	if err != nil {
+		writeErr(w, errors.New("No hay ningún cambio reciente de los datos del pedido para deshacer"))
+		return
+	}
+	var replaced config.PedidosConf
+	ok := s.update(w, r, func(st *settings.Settings) error {
+		if c := strings.TrimSpace(prev.CorreoGenerico); c != "" && !sales.ValidEmail(c) {
+			return errors.New("El correo genérico anterior no es válido; corrígelo antes de deshacer")
+		}
+		replaced = st.Negocio.Pedidos
+		n := st.Negocio
+		n.Pedidos = prev
+		st.Negocio = n
+		return nil
+	})
+	if !ok {
+		return
+	}
+	if replaced != prev {
+		s.rememberPedidos(r.Context(), replaced, prev)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "pedidos": s.Settings.Get().Negocio.Pedidos})
 }
 
 func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +266,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 	var newToken string
 	if s.update(w, r, func(st *settings.Settings) error {
 		if in.PublicURL != nil {
+			if s.CloudPanelOrigin != "" && strings.TrimRight(strings.TrimSpace(*in.PublicURL), "/") != s.CloudPanelOrigin {
+				return errors.New("la dirección HTTPS de la nube se configura en el servidor")
+			}
 			st.General.PublicURL = *in.PublicURL
 		}
 		switch {
@@ -148,6 +276,9 @@ func (s *Server) putGeneral(w http.ResponseWriter, r *http.Request) {
 			st.General.AdminToken = ""
 		case strings.TrimSpace(in.Token) != "":
 			st.General.AdminToken = strings.TrimSpace(in.Token)
+		}
+		if s.CloudPanelOrigin != "" && !strongCloudToken(st.General.AdminToken) {
+			return errors.New("el acceso en la nube requiere un token de al menos 32 caracteres")
 		}
 		newToken = st.General.AdminToken
 		return nil
@@ -641,13 +772,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	wompi := s.Hub.Wompi() != nil
 	pagoListo := n.Pagos.Metodo == "wompi" && wompi ||
 		n.Pagos.Metodo == "manual" && (n.Pagos.Manual.LlaveBreB != "" || n.Pagos.Manual.NumeroCuenta != "")
-	base, source := s.Hub.PublicBase()
-	if base == "" {
-		base = origin(r)
+	base, source := s.webhookBase(r, st)
+	publicURL := st.General.PublicURL
+	if s.CloudPanelOrigin != "" {
+		publicURL = s.CloudPanelOrigin
 	}
 	writeJSON(w, 200, map[string]any{
-		"tienda":  n.NombreTienda,
-		"persona": n.Persona,
+		"tienda":               n.NombreTienda,
+		"enlace_saas_privado":  s.PrivatePilotBridgeKey != "",
+		"acceso_equipo":        s.TeamAccess,
+		"modo_nube":            s.CloudPanelOrigin != "",
+		"modo_manual_nube":     s.Engine != nil && s.Engine.Manual(),
+		"modo_manual_servidor": s.Engine != nil && s.Engine.ManualOnly,
+		"persona":              n.Persona,
 		"ia": map[string]any{
 			"configurada": s.Hub.AI.Ready(), "proveedor": prov.Name, "modelo": prov.Model, "endpoint": prov.BaseURL,
 			"hay_proveedor": hasProv, "proveedores": provs,
@@ -668,8 +805,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"autonomia":      n.Autonomia,
 		"aviso_dueno":    n.Notificar.WhatsAppDueno != "",
 		"requiere_token": st.General.AdminToken != "",
-		"acceso_local":   isLocal(r),
-		"url_publica":    st.General.PublicURL,
+		"acceso_local":   s.CloudPanelOrigin == "" && isLocal(r),
+		"url_publica":    publicURL,
 		"tunel":          s.Hub.Tunnel.Info(),
 		"iniciado":       s.Started,
 		"version":        Version,

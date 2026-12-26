@@ -105,3 +105,26 @@ func TestWhatsAppSyncPersistsEveryFragmentAndOwnerReply(t *testing.T) {
 		t.Fatalf("la respuesta del dueño dejó un turno pendiente: %v", err)
 	}
 }
+
+func TestCloudWebhookRejectsMissingSecretAndUnsignedEvents(t *testing.T) {
+	e := newEnv(t, "")
+	e.srv.CloudPanelOrigin = "https://example.test"
+	post := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/webhook/whatsapp", strings.NewReader("{}"))
+		resp := httptest.NewRecorder()
+		e.h.ServeHTTP(resp, req)
+		return resp.Code
+	}
+	if code := post(); code != http.StatusUnauthorized {
+		t.Fatalf("missing secret accepted: %d", code)
+	}
+	if err := e.set.Update(t.Context(), func(s *settings.Settings) error {
+		s.WhatsApp.AppSecret = "test-secret"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := post(); code != http.StatusUnauthorized {
+		t.Fatalf("unsigned event accepted: %d", code)
+	}
+}

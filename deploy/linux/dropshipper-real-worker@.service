@@ -1,0 +1,30 @@
+# Not installed by the live Vantora or synthetic preview installers.
+[Unit]
+Description=Dropshipper isolated Motor aggregate worker %i
+Requires=dropshipper-real-worker@%i.socket
+After=dropshipper-real-worker@%i.socket
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=dropshipper-real-worker-%i
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=ipc.key:/etc/dropshipper/worker-credentials/%i.key
+ExecStart=/opt/dropshipper-isolated/isolated-real-worker %i
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/var/lib/dropshipper-staging -/opt/dropshipper-staging -/var/lib/dropshipper-auth -/etc/dropshipper

@@ -33,10 +33,12 @@ async function renderConexiones() {
   CN.cfg = cfg; CN.est = est; S.status = est;
   window.panelAssistant?.refresh();
   const root = $('#conexiones');
+  stopNgPoll();
+  const nube = est.modo_nube === true;
   root.innerHTML = `
     <div class="view-head"><div><h2>Conexiones</h2><div class="sub">Todo lo que el Motor necesita para vender. Cada bloque tiene su botón de prueba.</div></div></div>
-    <div id="cnIA"></div><div id="cnDropi" style="margin-top:16px"></div><div id="cnWA" style="margin-top:16px"></div><div id="cnNgrok" style="margin-top:16px"></div><div id="cnPay" style="margin-top:16px"></div><div id="cnSec" style="margin-top:16px"></div>`;
-  drawIA(); drawDropi(); drawWhatsApp(); drawNgrok(); drawPagos(); drawSeguridad(); drawAsistencia();
+    <div id="cnIA"></div><div id="cnDropi" style="margin-top:16px"></div><div id="cnWA" style="margin-top:16px"></div>${nube ? '' : '<div id="cnNgrok" style="margin-top:16px"></div>'}<div id="cnPay" style="margin-top:16px"></div><div id="cnSec" style="margin-top:16px"></div>`;
+  drawIA(); drawDropi(); drawWhatsApp(); if (!nube) drawNgrok(); drawPagos(); drawSeguridad(); drawAsistencia();
   refreshBadges();
 }
 
@@ -318,15 +320,22 @@ const WA_STATES = {
   vinculando: ['warn', 'Vinculando'], conectando: ['warn', 'Conectando'], conectado: ['ok', 'Conectado'],
   reconectando: ['warn', 'Reconectando'], sesion_cerrada: ['bad', 'Sesión cerrada'],
 };
-let waTimer = null;
+let waTimer = null, waEpoch = 0;
+function waWebCurrent(body, epoch) {
+  return waEpoch === epoch && S.view === 'conexiones' && $('#waBody') === body && CN.cfg?.whatsapp?.canal === 'web';
+}
+function waHeader(inf) {
+  const [cls, label] = WA_STATES[inf?.estado] || ['', 'Sin conectar'];
+  return '<span class="tag ' + cls + '">' + esc(label) + '</span>';
+}
 
 function drawWhatsApp() {
   const w = CN.cfg.whatsapp;
   const web = w.canal === 'web';
-  const ok = web ? !!(CN.est && CN.est.whatsapp && CN.est.whatsapp.web && CN.est.whatsapp.web.vinculado) : w.configurado;
+  const status = web ? waHeader(CN.est?.whatsapp?.web) : (w.configurado ? '<span class="tag ok">Configurado</span>' : '<span class="tag">Sin configurar</span>');
   $('#cnWA').innerHTML = `<div class="card">
-    <div class="card-head"><span class="ico">${ic('message', 18)}</span><div><h3>WhatsApp ${ok ? '<span class="tag ok">Conectado</span>' : '<span class="tag">Sin conectar</span>'}</h3>
-      <div class="desc">Por aquí la IA recibe y responde a tus clientes. Elige cómo conectarla. Sin esto solo funciona el Simulador.</div></div></div>
+    <div class="card-head"><span class="ico">${ic('message', 18)}</span><div><h3>WhatsApp <span id="waHeaderStatus">${status}</span></h3>
+      <div class="desc">${CN.est?.modo_manual_nube ? 'Recibe conversaciones y envía respuestas que tú revisas. Elige cómo conectar WhatsApp.' : 'Por aquí la IA recibe y responde a tus clientes. Elige cómo conectarla.'}</div></div></div>
     <div class="field"><span style="font-size:12px;font-weight:600;color:var(--text-2)">Canal</span>
       <div class="seg" id="waCanal"><button type="button" data-c="web" class="${web ? 'on' : ''}">WhatsApp Web (código QR)</button><button type="button" data-c="cloud" class="${web ? '' : 'on'}">API oficial de Meta</button></div></div>
     <div id="waBody" style="margin-top:14px"></div></div>`;
@@ -338,33 +347,51 @@ function drawWhatsApp() {
   if (web) drawWAWeb(); else drawWACloud();
 }
 
-function stopWAPoll() { if (waTimer) { clearInterval(waTimer); waTimer = null; } }
+function stopWAPoll() { waEpoch++; if (waTimer) { clearInterval(waTimer); waTimer = null; } }
 
 // ----- WhatsApp Web (QR) -----
 async function drawWAWeb() {
-  const body = $('#waBody');
+  const body = $('#waBody'), epoch = waEpoch;
   if (!body) return;
+  const current = () => waWebCurrent(body, epoch);
   let inf;
-  try { inf = await api('/api/whatsapp/web/estado'); } catch (err) { body.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; return; }
+  try { inf = await api('/api/whatsapp/web/estado'); } catch (err) { if (current()) body.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; return; }
+  if (!current()) return;
   CN.cfg.whatsapp_web = inf;
   paintWAWeb(inf);
+  let loading = false;
   waTimer = setInterval(async () => {
-    if (!$('#waBody') || !$('#waWebBox')) { stopWAPoll(); return; }
+    if (!current()) { if (epoch === waEpoch) stopWAPoll(); return; }
+    // Do not replace the pairing form while requesting a code or entering
+    // the phone number, even if the QR rotates in the background.
+    if (loading || $('#waCodeBtn')?.disabled || $('#waLink')?.disabled || document.activeElement === $('#waPhone')) return;
+    loading = true;
     try {
       const n = await api('/api/whatsapp/web/estado');
-      if (n.estado !== CN.cfg.whatsapp_web.estado || n.qr !== CN.cfg.whatsapp_web.qr) { CN.cfg.whatsapp_web = n; paintWAWeb(n); }
-    } catch (_) { /* reintenta */ }
+      if (!current() || $('#waCodeBtn')?.disabled || $('#waLink')?.disabled || document.activeElement === $('#waPhone')) return;
+      if (JSON.stringify(n) !== JSON.stringify(CN.cfg.whatsapp_web)) { CN.cfg.whatsapp_web = n; paintWAWeb(n); }
+    } catch (_) { /* reintenta */ } finally { loading = false; }
   }, 2500);
 }
 
 function paintWAWeb(inf) {
   const body = $('#waBody');
   if (!body) return;
+  const header = $('#waHeaderStatus');
+  if (header) header.innerHTML = waHeader(inf);
+  const oldForm = body.querySelector('#waPairDetails');
+  const oldPhone = body.querySelector('#waPhone')?.value || '';
+  const oldCode = body.querySelector('#waCodeOut');
+  // Keep the DOM code only while the same pairing flow is still active.
+  const codeNodes = ['esperando_qr','vinculando','conectando'].includes(inf.estado) && oldCode ? [...oldCode.childNodes] : [];
+  const epoch = waEpoch;
+  const current = () => waWebCurrent(body, epoch);
   const [cls, label] = WA_STATES[inf.estado] || ['', inf.estado];
   const linking = ['esperando_qr', 'vinculando'].includes(inf.estado);
   let main = '';
   if (inf.vinculado) {
-    main = `<div class="notice ok">${ic('check', 16)}<div><b>Teléfono vinculado${inf.numero ? ': +' + esc(inf.numero) : ''}</b>${inf.nombre ? ' (' + esc(inf.nombre) + ')' : ''}<br>La IA ya puede recibir y enviar mensajes por este número.</div></div>`;
+    const connected = inf.estado === 'conectado';
+    main = `<div class="notice ${connected ? 'ok' : 'warn'}">${ic('check', 16)}<div><b>Teléfono vinculado${inf.numero ? ': +' + esc(inf.numero) : ''}</b>${inf.nombre ? ' (' + esc(inf.nombre) + ')' : ''}<br>${connected ? (CN.est?.modo_manual_nube ? 'Conectado. Puedes enviar respuestas revisadas.' : 'Conectado para recibir y enviar mensajes.') : 'Sesión guardada; espera a que la conexión se restablezca.'}</div></div>`;
   } else if (linking && inf.qr) {
     main = `<div class="qrbox"><img src="${inf.qr}" alt="Código QR para vincular WhatsApp" width="240" height="240">
       <ol class="qrsteps"><li>Abre WhatsApp en el teléfono.</li><li>Entra en <b>Ajustes</b> y luego <b>Dispositivos vinculados</b>.</li><li>Toca <b>Vincular un dispositivo</b> y escanea este código.</li></ol>
@@ -380,20 +407,23 @@ function paintWAWeb(inf) {
     <div class="row" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><span class="tag ${cls}">${esc(label)}</span>${inf.error ? `<small class="muted">${esc(inf.error)}</small>` : ''}</div>
     ${main}
     <div class="notice warn" style="margin-top:10px">${ic('alert', 16)}<div><b>Conexión no oficial.</b> WhatsApp Web no es la API de Meta y WhatsApp puede restringir números que envían muchos mensajes o a desconocidos. Usa un número dedicado al negocio, responde solo a quien te escribe y no hagas envíos masivos. Si el teléfono pasa unos 14 días sin conexión, la sesión se cierra.</div></div>
-    ${!inf.vinculado ? `<details class="subcard" style="margin-top:10px"><summary>Vincular con un código en lugar del QR</summary>
+    ${!inf.vinculado ? `<details id="waPairDetails" class="subcard" style="margin-top:10px"${oldForm?.open ? ' open' : ''}><summary>Vincular con un código en lugar del QR</summary>
       <div class="inline" style="margin-top:8px"><input id="waPhone" placeholder="Número con país, ej.: 573001234567" inputmode="numeric"><button class="btn" type="button" id="waCodeBtn">Obtener código</button></div>
       <div id="waCodeOut" style="margin-top:8px"></div></details>` : ''}
     <div class="form-actions"><span class="spacer"></span>
       ${inf.vinculado || inf.estado === 'sesion_cerrada' ? '<button class="btn danger" type="button" id="waUnlink">Desvincular</button>' : ''}
       ${inf.vinculado ? '' : `<button class="btn primary" type="button" id="waLink">${ic('message', 14)} ${linking ? 'Generar otro código' : 'Vincular teléfono'}</button>`}</div></div>`;
+  if ($('#waPhone')) $('#waPhone').value = oldPhone;
+  if ($('#waCodeOut')) $('#waCodeOut').replaceChildren(...codeNodes);
   const link = $('#waLink');
   if (link) link.onclick = (e) => busy(e.currentTarget, async () => {
-    try { CN.cfg.whatsapp_web = await post('/api/whatsapp/web/vincular', {}); paintWAWeb(CN.cfg.whatsapp_web); } catch (err) { toast(err.message, true); }
+    try { const n = await post('/api/whatsapp/web/vincular', {}); if (!current()) return; $('#waCodeOut')?.replaceChildren(); CN.cfg.whatsapp_web = n; paintWAWeb(n); } catch (err) { toast(err.message, true); }
   });
   const cb = $('#waCodeBtn');
   if (cb) cb.onclick = (e) => busy(e.currentTarget, async () => {
     try {
       const r = await post('/api/whatsapp/web/codigo', { telefono: $('#waPhone').value });
+      if (!current() || !$('#waCodeOut')) return;
       $('#waCodeOut').innerHTML = `<div class="notice ok">${ic('check', 16)}<div>En el teléfono: Ajustes, Dispositivos vinculados, Vincular, <b>Vincular con el número de teléfono</b>, y escribe este código:<br><b style="font-size:20px;letter-spacing:3px">${esc(r.codigo)}</b></div></div>`;
     } catch (err) { toast(err.message, true); }
   });
@@ -470,7 +500,8 @@ function connectStepsHTML(r) {
 // Dirección del webhook según de dónde salga: túnel de ngrok, dirección pública guardada o solo este equipo.
 function waHookHTML(w, g) {
   const src = g.webhook_fuente;
-  const hint = src === 'tunel' ? `<small class="muted">Es la dirección de tu túnel de ngrok: Meta sí puede llegar a ella.</small>`
+  const hint = src === 'nube' ? '<small class="muted">Dirección HTTPS del servidor.</small>'
+    : src === 'tunel' ? `<small class="muted">Es la dirección de tu túnel de ngrok: Meta sí puede llegar a ella.</small>`
     : src === 'publica' ? `<small class="muted">Es la dirección pública que guardaste en Seguridad y acceso.</small>`
     : notice('warn', '<b>Esta dirección solo existe en tu computador</b> y Meta no puede llegar a ella. Activa el túnel de ngrok en el bloque de abajo (pegas tu token y listo) y aquí aparecerá la dirección pública correcta.');
   return `${copyRow(w.webhook_url)}${hint}`;
@@ -660,25 +691,27 @@ function drawAsistencia() {
 
 function drawSeguridad() {
   const g = CN.cfg.general; const est = CN.est;
+  const accountLogin = est.enlace_saas_privado === true;
   $('#cnSec').innerHTML = `<div class="card">
     <div class="card-head"><span class="ico">${ic('shield', 18)}</span><div><h3>Seguridad y acceso</h3>
       <div class="desc">Quién puede abrir este panel y cuál es la dirección pública del Motor.</div></div></div>
-    ${g.token.configurada
+    ${accountLogin ? notice('ok', 'Tu acceso habitual se gestiona desde Mis negocios. No necesitas cambiar el token administrativo al usar otro dispositivo.') : g.token.configurada
       ? notice('ok', `El panel está protegido con un token (${esc(g.token.mascara)}).`)
       : notice('warn', 'No hay token: el panel solo abre desde este mismo computador. Crea uno para entrar desde el celular o desde otro equipo, y antes de publicar el Motor en internet.')}
-    <form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
+    ${est.modo_nube ? `<div class="field"><span>Dirección HTTPS del servidor</span>${copyRow(g.url_publica)}</div>` : `<form id="urlForm"><label class="field"><span>Dirección pública del Motor</span>
       <div class="inline"><input name="url_publica" value="${esc(g.url_publica)}" placeholder="https://mi-motor.ejemplo.com"><button class="btn primary" type="submit">Guardar</button></div>
-      <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>
-    <div class="row gap wrap" style="margin-top:6px">
+      <small>Con ella se arman las direcciones de los webhooks de WhatsApp y Wompi. Debe ser accesible desde internet (HTTPS).</small></label></form>`}
+    ${accountLogin ? `<a class="btn primary" href="/saas/?negocios=1">Ir a Mis negocios</a>` : `<div class="row gap wrap" style="margin-top:6px">
       <button class="btn primary" id="tkGen">${ic('key', 14)} ${g.token.configurada ? 'Generar token nuevo' : 'Generar token de acceso'}</button>
       <button class="btn" id="tkSet">Definir mi propio token</button>
       ${g.token.configurada ? `<button class="btn danger" id="tkDel">Quitar token</button>` : ''}</div>
-    <div id="tkResult"></div></div>`;
+    <div id="tkResult"></div>`}</div>`;
 
-  $('#urlForm').onsubmit = async (e) => {
+  if ($('#urlForm')) $('#urlForm').onsubmit = async (e) => {
     e.preventDefault();
     try { await put('/api/ajustes/general', { url_publica: formData(e.target).url_publica.trim() }); toast('Dirección guardada.'); renderConexiones(); } catch (err) { toast(err.message, true); }
   };
+  if (accountLogin) return;
   const applyToken = async (token) => {
     await put('/api/ajustes/general', { token_admin: token });
     S.token = ''; localStorage.removeItem('ds_token'); connectEvents();

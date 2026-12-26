@@ -12,11 +12,13 @@ import (
 
 // content is what the Motor needs from one WhatsApp message.
 type content struct {
-	Kind  string // text, image, audio, video, document, sticker, location
-	Text  string
-	Mime  string
-	Media whatsmeow.DownloadableMessage // nil when there is nothing worth downloading
-	Size  uint64
+	Kind       string // text, image, audio, video, document, sticker, location
+	Text       string
+	Mime       string
+	Media      whatsmeow.DownloadableMessage // nil when there is nothing worth downloading
+	Size       uint64
+	QuotedID   string // id of the message this one replies to
+	QuotedText string // preview of the quoted message, when WhatsApp includes it
 }
 
 // extract turns a WhatsApp message into the simple shape the engine uses.
@@ -32,23 +34,28 @@ func extract(msg *waE2E.Message) (c content, ok bool) {
 
 	case msg.GetExtendedTextMessage() != nil:
 		e := msg.GetExtendedTextMessage()
-		return content{Kind: "text", Text: withAd(e.GetText(), e.GetContextInfo())}, true
+		ci := e.GetContextInfo()
+		return withQuote(content{Kind: "text", Text: withAd(e.GetText(), ci)}, ci), true
 
 	case msg.GetImageMessage() != nil:
 		i := msg.GetImageMessage()
-		return content{Kind: "image", Text: withAd(i.GetCaption(), i.GetContextInfo()), Mime: i.GetMimetype(), Media: i, Size: i.GetFileLength()}, true
+		ci := i.GetContextInfo()
+		return withQuote(content{Kind: "image", Text: withAd(i.GetCaption(), ci), Mime: i.GetMimetype(), Media: i, Size: i.GetFileLength()}, ci), true
 
 	case msg.GetVideoMessage() != nil:
 		v := msg.GetVideoMessage()
-		return content{Kind: "video", Text: withAd(v.GetCaption(), v.GetContextInfo()), Mime: v.GetMimetype()}, true
+		ci := v.GetContextInfo()
+		return withQuote(content{Kind: "video", Text: withAd(v.GetCaption(), ci), Mime: v.GetMimetype()}, ci), true
 
 	case msg.GetAudioMessage() != nil:
 		a := msg.GetAudioMessage()
-		return content{Kind: "audio", Mime: a.GetMimetype(), Media: a, Size: a.GetFileLength()}, true
+		ci := a.GetContextInfo()
+		return withQuote(content{Kind: "audio", Mime: a.GetMimetype(), Media: a, Size: a.GetFileLength()}, ci), true
 
 	case msg.GetDocumentMessage() != nil:
 		d := msg.GetDocumentMessage()
-		return content{Kind: "document", Text: strings.TrimSpace(d.GetCaption() + " " + d.GetFileName()), Mime: d.GetMimetype(), Media: d, Size: d.GetFileLength()}, true
+		ci := d.GetContextInfo()
+		return withQuote(content{Kind: "document", Text: strings.TrimSpace(d.GetCaption() + " " + d.GetFileName()), Mime: d.GetMimetype(), Media: d, Size: d.GetFileLength()}, ci), true
 
 	case msg.GetStickerMessage() != nil:
 		return content{Kind: "sticker", Mime: msg.GetStickerMessage().GetMimetype()}, true
@@ -67,6 +74,52 @@ func extract(msg *waE2E.Message) (c content, ok bool) {
 		return content{Kind: "text", Text: msg.GetListResponseMessage().GetTitle()}, true
 	}
 	return c, false
+}
+
+// withQuote copies the WhatsApp reply metadata: the id of the quoted message
+// and, when present, its text preview.
+func withQuote(c content, ci *waE2E.ContextInfo) content {
+	if ci == nil {
+		return c
+	}
+	c.QuotedID = ci.GetStanzaID()
+	if q := ci.GetQuotedMessage(); q != nil {
+		c.QuotedText = quotedText(q)
+	}
+	return c
+}
+
+func quotedText(q *waE2E.Message) string {
+	if q == nil {
+		return ""
+	}
+	var text string
+	switch {
+	case q.GetConversation() != "":
+		text = q.GetConversation()
+	case q.GetExtendedTextMessage() != nil:
+		text = q.GetExtendedTextMessage().GetText()
+	case q.GetImageMessage() != nil:
+		text = strings.TrimSpace(q.GetImageMessage().GetCaption())
+		if text == "" {
+			text = "[imagen]"
+		}
+	case q.GetVideoMessage() != nil:
+		text = strings.TrimSpace(q.GetVideoMessage().GetCaption())
+		if text == "" {
+			text = "[video]"
+		}
+	case q.GetDocumentMessage() != nil:
+		text = strings.TrimSpace(q.GetDocumentMessage().GetCaption() + " " + q.GetDocumentMessage().GetFileName())
+		if text == "" {
+			text = "[documento]"
+		}
+	case q.GetAudioMessage() != nil:
+		text = "[nota de voz]"
+	case q.GetStickerMessage() != nil:
+		text = "[sticker]"
+	}
+	return strings.TrimSpace(text)
 }
 
 // withAd appends where a click-to-WhatsApp ad conversation came from, the same

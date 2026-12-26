@@ -12,7 +12,7 @@ const sample = `{"object":"whatsapp_business_account","entry":[{"id":"1","change
  "contacts":[{"profile":{"name":"Laura"},"wa_id":"573001112233"}],
  "messages":[
   {"from":"573001112233","id":"wamid.A","timestamp":"1761600000","type":"text","text":{"body":"Hola, info de las gomitas"},
-   "referral":{"headline":"Duerme mejor","body":"LullaBites"}},
+   "context":{"from":"573000000000","id":"wamid.QUOTED"},"referral":{"headline":"Duerme mejor","body":"LullaBites"}},
   {"from":"573001112233","id":"wamid.B","timestamp":"1761600010","type":"image","image":{"id":"MEDIA1","mime_type":"image/jpeg","caption":"pago"}}
  ],
  "statuses":[{"id":"wamid.OUT","status":"read"}]}}]}]}`
@@ -33,6 +33,9 @@ func TestParseWebhook(t *testing.T) {
 	}
 	if msgs[1].MediaID != "MEDIA1" || msgs[1].Text != "pago" {
 		t.Fatalf("%+v", msgs[1])
+	}
+	if msgs[0].QuotedID != "wamid.QUOTED" || msgs[1].QuotedID != "" {
+		t.Fatalf("cita del webhook: %+v / %+v", msgs[0], msgs[1])
 	}
 	if stats[0].Status != "read" {
 		t.Fatalf("%+v", stats[0])

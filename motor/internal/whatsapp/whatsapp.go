@@ -283,6 +283,8 @@ type IncomingMessage struct {
 	Text      string
 	MediaID   string
 	MimeType  string
+	// QuotedID is the WhatsApp id of the message a reply points to.
+	QuotedID string
 }
 
 // StatusUpdate is a delivery receipt (sent, delivered, read, failed).
@@ -307,6 +309,10 @@ type webhookPayload struct {
 					ID        string `json:"id"`
 					Timestamp string `json:"timestamp"`
 					Type      string `json:"type"`
+					Context   struct {
+						ID   string `json:"id"`
+						From string `json:"from"`
+					} `json:"context"`
 					Text      struct {
 						Body string `json:"body"`
 					} `json:"text"`
@@ -374,7 +380,7 @@ func ParseWebhook(body []byte) ([]IncomingMessage, []StatusUpdate, error) {
 				names[c.WaID] = c.Profile.Name
 			}
 			for _, m := range v.Messages {
-				im := IncomingMessage{From: m.From, Name: names[m.From], ID: m.ID, Type: m.Type}
+				im := IncomingMessage{From: m.From, Name: names[m.From], ID: m.ID, Type: m.Type, QuotedID: m.Context.ID}
 				if ts, err := strconv.ParseInt(m.Timestamp, 10, 64); err == nil {
 					im.Timestamp = time.Unix(ts, 0).UTC()
 				}

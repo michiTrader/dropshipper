@@ -57,6 +57,7 @@
       return;
     }
     if (!waiting) { location.reload(); return; }
+    sessionStorage.setItem('ds_sw_apply', '1');
     waiting.postMessage({ type: 'SKIP_WAITING' });
   }
   let reloading = false;
@@ -64,11 +65,12 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (reloading || !sessionStorage.getItem('ds_sw_apply')) return;
       reloading = true;
+      sessionStorage.removeItem('ds_sw_apply');
       location.reload();
     });
   }
   document.addEventListener('DOMContentLoaded', () => {
-    $q('#stripUpdateBtn')?.addEventListener('click', () => { sessionStorage.setItem('ds_sw_apply', '1'); applyUpdate(); });
+    $q('#stripUpdateBtn')?.addEventListener('click', applyUpdate);
   });
 
   // ---------- popover ----------

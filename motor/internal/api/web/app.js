@@ -146,12 +146,13 @@ async function api(path, opts = {}) {
       body: opts.body && !multipart && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
     });
   } catch (_) {
-    throw new ApiError('No se pudo contactar con el Motor. Verifica que siga encendido.');
+    const read = !opts.method || opts.method === 'GET';
+    throw new ApiError(read ? 'No se pudo contactar con el Motor. Comprueba tu conexión.' : 'No se pudo confirmar la operación. Revisa el estado antes de repetirla.');
   }
   let data = null;
   try { data = await res.json(); } catch (_) { /* cuerpo vacío */ }
   if (res.status === 401) {
-    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error);
+    showLogin(data && data.sin_token ? 'sin_token' : (S.token ? 'invalido' : 'pedir'), data && data.error, data && data.enlace_saas_privado === true, data && data.acceso_equipo === true);
     throw new ApiError((data && data.error) || 'Token inválido');
   }
   if (!res.ok) throw new ApiError((data && data.error) || ('Error ' + res.status));
@@ -195,22 +196,39 @@ async function busy(btn, fn) {
 }
 
 // ---------- acceso ----------
-function showLogin(mode, msg) {
+function showLogin(mode, msg, hasSaas = false, teamAccess = false) {
+  $('#startupError')?.classList.add('hidden');
+  if (es) { es.close(); es = null; }
+  $('#loginSaas')?.classList.toggle('hidden', !hasSaas);
   $('#app').classList.add('hidden');
   window.panelAssistant?.refresh();
   $('#login').classList.remove('hidden');
   const help = $('#loginHelp');
   const row = $('#loginTokenRow');
-  if (mode === 'sin_token') {
+  const submit = $('#loginTokenSubmit');
+  const recovery = $('#loginRecovery');
+  recovery?.classList.toggle('hidden', !hasSaas || teamAccess || mode === 'sin_token');
+  submit?.classList.toggle('hidden', hasSaas || mode === 'sin_token');
+  if (hasSaas) {
+    row.classList.add('hidden');
+    help.textContent = 'Entra a tu cuenta de Dropshia y selecciona tu negocio. No necesitas otro token.';
+  } else if (mode === 'sin_token') {
     row.classList.add('hidden');
     help.innerHTML = 'Por seguridad, mientras no exista un token de acceso el panel solo se abre desde el mismo computador donde corre el Motor. Abre el panel desde ese computador (dirección http://localhost), entra a Conexiones → Seguridad y acceso, crea el token y úsalo aquí.';
   } else {
     row.classList.remove('hidden');
     help.textContent = 'Escribe el token de acceso. Este dispositivo recordará la sesión durante 90 días. Si lo olvidaste, abre http://localhost:8080 en el computador del Motor y crea uno nuevo en Conexiones.';
   }
-  $('#loginError').textContent = mode === 'invalido' ? (msg || '') : '';
+  $('#loginError').textContent = mode === 'invalido' && !hasSaas ? (msg || '') : '';
   hydrateIcons($('#login'));
 }
+$('#loginRecovery')?.addEventListener('click', () => {
+  $('#loginTokenRow').classList.remove('hidden');
+  $('#loginTokenSubmit').classList.remove('hidden');
+  $('#loginRecovery').classList.add('hidden');
+  $('#loginHelp').textContent = 'Usa el token administrativo únicamente para recuperar el acceso al Motor.';
+  $('#tokenInput').focus();
+});
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   S.token = $('#tokenInput').value.trim();
@@ -239,32 +257,49 @@ function route() {
 
 const mobileNavToggle = $('#mobileNavToggle');
 // En móvil la barra inferior muestra los destinos principales; "Más" abre un panel con el resto.
-const NAV_MAIN = ['inicio', 'aprobaciones', 'chats', 'pedidos'];
+const NAV_MAIN = ['inicio', 'chats', 'pedidos'];
+const mobileNavView = (view) => view === 'aprobaciones' ? 'pedidos' : view;
+function updateMobileNavLabel() {
+  const current = $$('#nav a').find(a => a.dataset.view === S.view);
+  const currentLabel = current?.querySelector('.nav-full-label, span:not(.badge)')?.textContent || '';
+  const pending = Number($('#badgeMore').textContent) || 0;
+  const hiddenView = !NAV_MAIN.includes(mobileNavView(S.view));
+  mobileNavToggle.setAttribute('aria-label', ['Más destinos', hiddenView && currentLabel ? 'actual: ' + currentLabel : '', pending ? pending + ' pasos de configuración pendientes' : ''].filter(Boolean).join(', '));
+}
 function openNavSheet() {
   const links = $$('#nav a').filter((a) => !NAV_MAIN.includes(a.dataset.view));
-  const item = (a) => `<a href="${a.getAttribute('href')}" data-sheet-link${a.dataset.view === S.view ? ' aria-current="page"' : ''}>${ic({ cazador: 'search', simulador: 'flask', productos: 'tag', envios: 'truck', conexiones: 'plug', ajustes: 'sliders' }[a.dataset.view] || 'info')}<span>${esc(a.querySelector('.nav-full-label')?.textContent || a.querySelector('span')?.textContent || '')}</span>${a.dataset.view === 'conexiones' && $('#badgeConn').textContent ? `<span class="badge" style="background:var(--warn)">${esc($('#badgeConn').textContent)}</span>` : ''}</a>`;
-  const first = links.filter((a) => ['cazador', 'simulador'].includes(a.dataset.view));
-  const conf = links.filter((a) => !['cazador', 'simulador'].includes(a.dataset.view));
+  const item = (a) => `<a href="${a.getAttribute('href')}" data-sheet-link${a.dataset.view === S.view ? ' aria-current="page"' : ''}>${ic({ aprobaciones: 'check-circle', cazador: 'search', simulador: 'flask', productos: 'tag', envios: 'truck', conexiones: 'plug', ajustes: 'sliders' }[a.dataset.view] || 'info')}<span>${esc(a.querySelector('.nav-full-label')?.textContent || a.querySelector('span')?.textContent || '')}</span>${a.dataset.view === 'conexiones' && $('#badgeConn').textContent ? `<span class="badge" style="background:var(--warn)">${esc($('#badgeConn').textContent)}</span>` : a.dataset.view === 'aprobaciones' && $('#badgeAprob').textContent ? `<span class="badge">${esc($('#badgeAprob').textContent)}</span>` : ''}</a>`;
+  const groups = [
+    ['Productos', ['cazador', 'productos']],
+    ['Operaciones', ['aprobaciones', 'envios']],
+    ['Configuración', ['conexiones', 'ajustes', 'simulador']],
+  ];
   const mode = window.Theme.mode();
   openModal(`<h3>Más opciones</h3>
     <nav class="nav-sheet" aria-label="Más destinos">
-      ${first.map(item).join('')}
-      <div class="nav-group">Configuración</div>
-      ${conf.map(item).join('')}
+      ${groups.map(([label, keys]) => `<section class="nav-sheet-group" aria-label="${label}"><h4>${label}</h4>${keys.map((key) => links.find((a) => a.dataset.view === key)).filter(Boolean).map(item).join('')}</section>`).join('')}
+      <button type="button" class="nav-sheet-action" data-sound-settings>${ic("bell")}<span>Sonidos y notificaciones</span></button>
       <div class="nav-group">Apariencia</div>
       <div class="seg" role="group" aria-label="Tema">${[['light', 'Claro'], ['dark', 'Oscuro'], ['auto', 'Automático']].map(([k, l]) => `<button type="button" data-theme-set="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
     </nav>`, false, mobileNavToggle);
-  $$('#modalBox [data-sheet-link]').forEach((a) => a.addEventListener('click', () => closeModal(false)));
+  $$('#modalBox [data-sheet-link]').forEach((a) => a.addEventListener('click', () => {
+    closeModal();
+    if (a.hash !== location.hash) focusNextView = true;
+  }));
   $$('#modalBox [data-theme-set]').forEach((b) => b.addEventListener('click', () => {
     window.Theme.set(b.dataset.themeSet);
     $$('#modalBox [data-theme-set]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
+  $('[data-sound-settings]', $('#modalBox')).onclick = () => { closeModal(); window.MotorSounds?.openSettings(); };
   mobileNavToggle.setAttribute('aria-expanded', 'true');
 }
 mobileNavToggle.onclick = openNavSheet;
+$('#navSounds').onclick = () => window.MotorSounds?.openSettings();
+let focusNextView = false;
 
 function go() {
   const { view, arg } = route();
+  const changingView = S.view !== view || (S.arg || '') !== arg;
   S.view = view;
   window.panelAssistant?.refresh();
   S.arg = arg;
@@ -272,25 +307,44 @@ function go() {
   $$('#nav a').forEach((a) => {
     const active = a.dataset.view === view;
     a.classList.toggle('active', active);
+    a.classList.toggle('mobile-section-active', !active && a.dataset.view === mobileNavView(view));
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  mobileNavToggle.classList.toggle('active', !NAV_MAIN.includes(view));
+  mobileNavToggle.classList.toggle('active', !NAV_MAIN.includes(mobileNavView(view)));
+  updateMobileNavLabel();
+  if (changingView) $('#main').scrollTop = 0;
   if (!$('#modal').classList.contains('hidden') && $('#modalBox .nav-sheet')) closeModal(false);
-  Promise.resolve(VIEWS[view](arg)).catch((err) => toast(err.message, true));
+  Promise.resolve(VIEWS[view](arg)).catch((err) => toast(err.message, true)).finally(() => {
+    if (!focusNextView || S.view !== view) return;
+    focusNextView = false;
+    const heading = $('#view-' + view + ' h2') || $('#view-' + view);
+    heading.setAttribute('tabindex', '-1');
+    heading.focus({ preventScroll: true });
+  });
 }
 window.addEventListener('hashchange', go);
 
 // ---------- eventos en vivo ----------
 let es = null;
 // The live stream is an optimization, not the only way to catch up.
+// Mobile browsers suspend EventSource in the background. Catch up by reading
+// current state, not by replaying mutations or resetting the draft/composer.
+function catchUp() {
+  if (document.hidden || $('#app').classList.contains('hidden') || !navigator.onLine) return;
+  refreshShipment();
+  scheduleRefresh();
+  if (S.view === 'chats' && S.chatPhone) window.loadChatMessages().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) catchUp(); });
+window.addEventListener('online', catchUp);
 setInterval(() => {
-  if (S.view === 'chats' && S.chatPhone && !document.hidden) window.loadChatMessages().catch(() => {});
+  if (S.view === 'chats' && S.chatPhone && !document.hidden && navigator.onLine && !$('#app').classList.contains('hidden')) window.loadChatMessages().catch(() => {});
 }, 5000);
 function connectEvents() {
   if (es) es.close();
   es = new EventSource('/api/eventos' + (S.token ? '?token=' + encodeURIComponent(S.token) : ''));
-  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; refreshShipment(); if (S.view === 'chats') { loadContacts().catch(() => {}); window.loadChatMessages().catch(() => {}); } };
+  es.onopen = () => { $('#liveDot').classList.add('on'); $('#liveText').textContent = 'En vivo'; catchUp(); };
   es.onerror = () => { $('#liveDot').classList.remove('on'); $('#liveText').textContent = 'Sin conexión en vivo'; };
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (_) { /* ignorar */ } };
 }
@@ -310,6 +364,7 @@ function scheduleRefresh() {
 }
 
 function onEvent(ev) {
+  window.MotorSounds?.handle(ev);
   if (ev.type === 'escribiendo') S.typing[ev.phone] = true;
   if (ev.type === 'listo') delete S.typing[ev.phone];
   if (ev.phone && ev.phone === S.chatPhone && S.view === 'chats') {
@@ -352,9 +407,16 @@ async function refreshBadges() {
   try {
     const [st, es2] = await Promise.all([api('/api/stats'), api('/api/estado')]);
     S.stats = st; S.status = es2;
-    $('#badgeAprob').textContent = (st.por_aprobar + S.proofs) || '';
+    $('#stripManual')?.classList.toggle('hidden', es2.modo_manual_nube !== true);
+    const approvals = (Number(st.por_aprobar) || 0) + (Number(S.proofs) || 0);
+    for (const id of ['badgeAprob', 'badgePedidos', 'badgeAprobQuick']) $('#' + id).textContent = approvals || '';
+    $('#nav [data-view="pedidos"]').setAttribute('aria-label', approvals ? `Pedidos, ${approvals} aprobaciones pendientes` : 'Pedidos');
+    $('.order-approval-link').setAttribute('aria-label', approvals ? `Aprobaciones, ${approvals} pendientes` : 'Aprobaciones');
     $('#badgeChats').textContent = S.inbox.reduce((n, c) => n + (c.unread || 0), 0) || '';
-    $('#badgeConn').textContent = setupSteps(es2).filter((x) => !x.done && x.required).length || '';
+    const pendingSetup = setupSteps(es2).filter((x) => !x.done && x.required).length || '';
+    $('#badgeConn').textContent = pendingSetup;
+    $('#badgeMore').textContent = pendingSetup;
+    updateMobileNavLabel();
   } catch (_) { /* sin conexión */ }
 }
 
@@ -715,11 +777,49 @@ async function copyForDropi(o) {
 
 // ---------- modal ----------
 let modalOpener = null;
+let modalAssistantActive = false;
+let modalAssistantOpener = null;
+// Laia puede revisar una ficha de producto sin perder el editor ni ocultarse
+// debajo de la hoja. Al cerrarla, el teclado vuelve al control en la ficha.
+function setModalAssistantActive(active) {
+  if ($('#modal').classList.contains('hidden')) return false;
+  const box = $('#modalBox'), panel = $('#panelAssistant');
+  if (active) {
+    if (!modalAssistantActive) modalAssistantOpener = box.contains(document.activeElement) ? document.activeElement : $('.sheet-close', box);
+    modalAssistantActive = true;
+    panel.inert = false;
+    box.inert = true;
+    document.body.classList.add('assistant-over-modal');
+    return true;
+  }
+  if (!modalAssistantActive) return false;
+  modalAssistantActive = false;
+  box.inert = false;
+  panel.inert = true;
+  document.body.classList.remove('assistant-over-modal');
+  const target = modalAssistantOpener?.isConnected ? modalAssistantOpener : $('.sheet-close', box);
+  modalAssistantOpener = null;
+  target?.focus({ preventScroll: true });
+  return true;
+}
+function resetModalAssistant() {
+  modalAssistantActive = false;
+  modalAssistantOpener = null;
+  document.body.classList.remove('assistant-over-modal');
+  $('#modalBox').inert = false;
+}
+
 function openModal(html, wide, opener) {
   stopModalMedia();
   window.panelAssistant?.clearProduct();
   const box = $('#modalBox');
   if ($('#modal').classList.contains('hidden')) modalOpener = opener || document.activeElement;
+  else stopModalMedia();
+  window.UI?.closePopover?.(false);
+  resetModalAssistant();
+  $('#app').inert = true;
+  $('#assistantToggle').inert = true;
+  $('#panelAssistant').inert = true;
   box.className = 'card modal-box' + (wide ? ' wide' : '');
   box.innerHTML = `<span class="sheet-grab" aria-hidden="true"></span>
     <button type="button" class="btn btn-close sheet-close" data-close aria-label="Cerrar panel" title="Cerrar">${ic('x')}</button>
@@ -752,6 +852,11 @@ function stopModalMedia() {
 function closeModal(restore = true) {
   const wasOpen = !$('#modal').classList.contains('hidden');
   stopModalMedia();
+  window.UI?.closePopover?.(false);
+  resetModalAssistant();
+  $('#app').inert = false;
+  $('#assistantToggle').inert = false;
+  $('#panelAssistant').inert = false;
   $('#modal').classList.add('hidden');
   document.body.classList.remove('modal-open');
   window.panelAssistant?.clearProduct();
@@ -760,16 +865,22 @@ function closeModal(restore = true) {
   modalOpener = null;
   if (wasOpen && restore && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
 }
-$('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
-// Tab no sale del panel mientras está abierto.
+$('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal' && !modalAssistantActive) closeModal(); });
+// Tab no sale de la hoja activa; los menús desplegables tienen su propio foco.
 document.addEventListener('keydown', (e) => {
-  if ($('#modal').classList.contains('hidden')) return;
-  if (e.key === 'Escape' && !document.querySelector('.pop')) { e.preventDefault(); closeModal(); return; }
+  if ($('#modal').classList.contains('hidden') || e.defaultPrevented || document.querySelector('.pop')) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (modalAssistantActive) $('#assistantClose').click();
+    else closeModal();
+    return;
+  }
   if (e.key !== 'Tab') return;
-  const f = $$('#modalBox a[href], #modalBox button:not([disabled]), #modalBox input:not([disabled]):not([type=hidden]), #modalBox select:not([disabled]), #modalBox textarea:not([disabled]), #modalBox [tabindex]:not([tabindex="-1"])').filter((el) => el.offsetParent !== null);
+  const active = $(modalAssistantActive ? '#panelAssistant' : '#modalBox');
+  const f = $$('a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', active).filter((el) => el.offsetParent !== null && el.tabIndex >= 0);
   if (!f.length) return;
   const first = f[0], last = f[f.length - 1];
-  if (!$('#modalBox').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  if (!active.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
@@ -829,13 +940,21 @@ async function renderPedidos() {
     </tr>`).join('') || '<tr><td colspan="9"><div class="empty">Sin pedidos</div></td></tr>'}</tbody>`;
   $$('#orderTable tbody tr[data-id]').forEach((tr) => { const open = () => openOrderDetail(orders.find((o) => String(o.id) === tr.dataset.id)); tr.onclick = open; tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }; });
 }
-$('#orderCleanSim').addEventListener('click', async () => {
-  if (!confirm('Se borran todos los pedidos que salieron del Simulador (los de WhatsApp reales no se tocan). ¿Seguro?')) return;
-  try {
-    const r = await post('/api/pedidos/borrar-simulador');
-    toast(r.borrados ? `Listo: ${r.borrados} pedido(s) de prueba borrado(s).` : 'No había pedidos del simulador.');
-    renderPedidos();
-  } catch (err) { toast(err.message, true); }
+$('#orderTools').addEventListener('click', () => {
+  openModal(`<h3>Opciones de pedidos</h3>
+    <p class="small muted">Solo se borrarán pedidos creados desde el Simulador. Los pedidos reales de WhatsApp no se tocan.</p>
+    <div class="form-actions"><button type="button" class="btn danger" id="orderCleanSim">Borrar pedidos del simulador</button><button class="btn" type="button" data-close>Cancelar</button></div>`, false, $('#orderTools'));
+  $('#orderCleanSim').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const r = await post('/api/pedidos/borrar-simulador');
+      if (button.isConnected && !$('#modal').classList.contains('hidden')) closeModal();
+      toast(r.borrados ? `Listo: ${r.borrados} pedido(s) de prueba borrado(s).` : 'No había pedidos del simulador.');
+      if (S.view === 'pedidos') await renderPedidos();
+      refreshBadges();
+    } catch (err) { toast(err.message, true); button.disabled = false; }
+  });
 });
 $('#orderFilter').addEventListener('change', () => renderPedidos().catch((e) => toast(e.message, true)));
 
@@ -971,6 +1090,9 @@ async function boot() {
   S.token = '';
   localStorage.removeItem('ds_token');
   S.status = await api('/api/estado');
+  $('#returnSaas')?.classList.toggle('hidden', S.status.enlace_saas_privado !== true);
+  $('#stripManual')?.classList.toggle('hidden', S.status.modo_manual_nube !== true);
+  $('#startupError')?.classList.add('hidden');
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   connectEvents();
@@ -980,6 +1102,6 @@ async function boot() {
 
 Object.assign(window, {
   S, $, $$, esc, cop, usd, pct, ic, hydrateIcons, fmtTime, waFormat, toast, api, post, put, del, mediaURL, statusTag, payTag, riskTag,
-  contactName, contactLabel, openChat, openModal, closeModal, loadContacts, profitOf, orderKV, moneyBox, STATUS, STAGE,
+  contactName, contactLabel, openChat, openModal, closeModal, setModalAssistantActive, loadContacts, profitOf, orderKV, moneyBox, STATUS, STAGE,
   scheduleRefresh, boot, notice, fld, formData, busy, setupSteps, refreshBadges, go,
 });

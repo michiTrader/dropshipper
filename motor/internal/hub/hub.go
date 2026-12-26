@@ -34,6 +34,8 @@ type Hub struct {
 	// Tunnel is the ngrok public address for the webhooks (nil in the
 	// command-line tool). The hub opens or closes it with the settings.
 	Tunnel *tunnel.Manager
+	// CloudOrigin is immutable after startup; the VPS has its own HTTPS address.
+	CloudOrigin string
 	// Manager lets the hub save a renewed Dropi session (nil = not saved).
 	Manager *settings.Manager
 
@@ -61,7 +63,7 @@ func (h *Hub) Apply(s settings.Settings) {
 	h.applyDropiLocked(s.Dropi)
 	h.mu.Unlock()
 	h.Web.Configure(s.WhatsApp.UsesWeb(), nil)
-	h.Tunnel.Configure(s.Ngrok.Enabled, s.Ngrok.Token, s.Ngrok.Domain)
+	h.Tunnel.Configure(h.CloudOrigin == "" && s.Ngrok.Enabled, s.Ngrok.Token, s.Ngrok.Domain)
 
 	if p, ok := s.Active(); ok && p.Ready() {
 		c := llm.NewClient(p.BaseURL, p.APIKey)
@@ -75,6 +77,9 @@ func (h *Hub) Apply(s settings.Settings) {
 // PublicBase is the address the outside world reaches the webhooks at: the live
 // ngrok tunnel when it is up, otherwise the saved public address (may be "").
 func (h *Hub) PublicBase() (base, source string) {
+	if h.CloudOrigin != "" {
+		return h.CloudOrigin, "nube"
+	}
 	if u := h.Tunnel.URL(); u != "" {
 		return u, "tunel"
 	}
